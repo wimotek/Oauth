@@ -53,7 +53,7 @@ concurrency:
 env:
   # ---------- 项目身份 ----------
   WORKING_DIR: "."                 # 含 Dockerfile 的项目目录；换项目改这里
-  PROJECT_NAME: "Oauth"                # 镜像名（小写）
+  PROJECT_NAME: ${{ github.event.repository.name }}                # 镜像名（小写）
 
   # ---------- 发布模式 ----------
   PUBLISH_MODE: "release"           # release | preview | build-only
