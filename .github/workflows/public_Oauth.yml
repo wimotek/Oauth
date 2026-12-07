@@ -18,7 +18,7 @@
 # GHCR 用内置的 GITHUB_TOKEN，无需额外配置。
 # ==============================================================================
 
-name: Build and Publish SN Docker Image
+name: Build and Publish Docker Image
 
 on:
   push:
