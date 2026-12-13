@@ -1,0 +1,554 @@
+package api
+
+import (
+	"crypto/subtle"
+	"encoding/json"
+	"fmt"
+	"log"
+	"net"
+	"net/http"
+	"net/url"
+	"regexp"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/wimotek/oauth/internal/auth"
+)
+
+const (
+	emailVerificationTTL         = 10 * time.Minute
+	emailVerificationCooldown    = 60 * time.Second
+	maxEmailVerificationAttempts = 5
+)
+
+var (
+	validEmailAddrRe     = regexp.MustCompile(`^[^\s@\r\n]+@[^\s@\r\n]+\.[^\s@\r\n]{2,}$`)
+	sixDigitVerifyCodeRe = regexp.MustCompile(`^\d{6}$`)
+)
+
+type emailVerifyRecord struct {
+	Code     string `json:"code"`
+	Token    string `json:"token"`
+	UserID   string `json:"userId"`
+	Email    string `json:"email"`
+	Attempts int    `json:"attempts"`
+	IssuedAt int64  `json:"issuedAt"`
+}
+
+func isValidEmailAddr(raw string) bool {
+	norm := strings.ToLower(strings.TrimSpace(raw))
+	if norm == "" || len(norm) > 254 {
+		return false
+	}
+	return validEmailAddrRe.MatchString(norm)
+}
+
+func extractClientIP(r *http.Request) string {
+	if xff := strings.TrimSpace(r.Header.Get("X-Forwarded-For")); xff != "" {
+		if idx := strings.Index(xff, ","); idx > 0 {
+			return strings.TrimSpace(xff[:idx])
+		}
+		return xff
+	}
+	if xri := strings.TrimSpace(r.Header.Get("X-Real-IP")); xri != "" {
+		return xri
+	}
+	if host, _, err := net.SplitHostPort(strings.TrimSpace(r.RemoteAddr)); err == nil && host != "" {
+		return host
+	}
+	return defaultStr(strings.TrimSpace(r.RemoteAddr), "unknown")
+}
+
+func (s *appServer) checkEmailVerifyIPRateLimitLocked(r *http.Request) (bool, int) {
+	limit := s.policy.IpRateLimitPerMin
+	if limit < 10 {
+		limit = 10
+	}
+	ip := extractClientIP(r)
+	key := "email_verify:ip:" + ip
+	count := 0
+	if raw, ok := s.cacheGetLocked(key); ok {
+		if parsed, err := strconv.Atoi(raw); err == nil {
+			count = parsed
+		}
+	}
+	if count >= limit {
+		return false, 60
+	}
+	s.cacheSetLocked(key, strconv.Itoa(count+1), time.Minute)
+	return true, 0
+}
+
+func (s *appServer) isUserEmailUnverifiedLocked(userID string) (string, bool) {
+	if !s.policy.RequireEmailVerification {
+		return "", false
+	}
+	for _, u := range s.users {
+		if u.ID == userID {
+			if !u.EmailVerified {
+				return u.Email, true
+			}
+			return u.Email, false
+		}
+	}
+	return "", false
+}
+
+// issueEmailVerificationChallengeLocked generates a single-use 6-digit code & 192-bit token,
+// persists them in ResilientCache (10m TTL) with a 60s resend cooldown, and dispatches SMTP delivery asynchronously.
+func (s *appServer) issueEmailVerificationChallengeLocked(
+	r *http.Request,
+	user identityUser,
+	bypassCooldown bool,
+) (retryAfterSec int, rateLimited bool) {
+	normEmail := strings.ToLower(strings.TrimSpace(user.Email))
+	cooldownKey := "email_verify:cooldown:" + normEmail
+	if !bypassCooldown {
+		if rawTs, ok := s.cacheGetLocked(cooldownKey); ok {
+			if lastUnix, err := strconv.ParseInt(rawTs, 10, 64); err == nil {
+				elapsed := time.Since(time.Unix(lastUnix, 0))
+				if elapsed < emailVerificationCooldown {
+					remain := int((emailVerificationCooldown - elapsed).Seconds()) + 1
+					if remain < 1 {
+						remain = 1
+					}
+					return remain, true
+				}
+			}
+		}
+	}
+
+	codeKey := "email_verify:code:" + normEmail
+	if existingRaw, ok := s.cacheGetLocked(codeKey); ok {
+		var oldRec emailVerifyRecord
+		if json.Unmarshal([]byte(existingRaw), &oldRec) == nil && oldRec.Token != "" {
+			s.cacheDeleteLocked("email_verify:token:" + oldRec.Token)
+		}
+	}
+
+	code := randomDigits(6)
+	token := "wm_ev_" + randomHex(24)
+	rec := emailVerifyRecord{
+		Code:     code,
+		Token:    token,
+		UserID:   user.ID,
+		Email:    normEmail,
+		Attempts: 0,
+		IssuedAt: time.Now().UTC().Unix(),
+	}
+	recBytes, _ := json.Marshal(rec)
+	s.cacheSetLocked(codeKey, string(recBytes), emailVerificationTTL)
+	s.cacheSetLocked("email_verify:token:"+token, normEmail, emailVerificationTTL)
+	s.cacheSetLocked(cooldownKey, strconv.FormatInt(time.Now().UTC().Unix(), 10), emailVerificationCooldown)
+
+	verifyURL := strings.TrimRight(s.getIssuer(r), "/") + "/?verify_email_token=" + url.QueryEscape(token)
+	displayName := defaultStr(user.DisplayName, normEmail)
+	expiresMin := int(emailVerificationTTL.Minutes())
+	smtpCfg, _, smtpConfigured := s.resolveEffectiveSMTPConfigLocked()
+
+	go func(cfg auth.SMTPConfig, configured bool, recipient, name, c, link string, mins int) {
+		if !configured {
+			log.Printf("[WARN] SMTP not configured (Admin Console or WIMOTEK_SMTP_*); verification email not dispatched for %s", recipient)
+			return
+		}
+		sent, err := auth.SendVerificationEmailWithConfig(cfg, recipient, name, c, link, mins)
+		if err != nil {
+			log.Printf("[WARN] email verification SMTP delivery failed for %s: %v", recipient, err)
+			return
+		}
+		if !sent {
+			log.Printf("[WARN] SMTP config incomplete; verification email not dispatched for %s", recipient)
+		}
+	}(smtpCfg, smtpConfigured, normEmail, displayName, code, verifyURL, expiresMin)
+
+	return 0, false
+}
+
+// POST /api/auth/register — Self-service end-user registration with mandatory email verification when enabled.
+func (s *appServer) handleRegister(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		Email       string `json:"email"`
+		Password    string `json:"password"`
+		DisplayName string `json:"displayName"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]any{"error": "invalid_json", "message": "Invalid JSON payload."})
+		return
+	}
+
+	normEmail := strings.ToLower(strings.TrimSpace(body.Email))
+	if !isValidEmailAddr(normEmail) {
+		writeJSON(w, http.StatusBadRequest, map[string]any{"error": "invalid_email", "message": "Please enter a valid email address."})
+		return
+	}
+	if len(body.Password) < 8 || len(body.Password) > 128 {
+		writeJSON(w, http.StatusBadRequest, map[string]any{"error": "weak_password", "message": "Password must be between 8 and 128 characters."})
+		return
+	}
+
+	// Phase 1: check policy, rate limit, and existing email before Argon2id CPU work.
+	s.mu.Lock()
+	if !s.policy.EnablePasswordArgon2id {
+		s.mu.Unlock()
+		writeJSON(w, http.StatusForbidden, map[string]any{"error": "auth_method_disabled", "message": "Email + Password registration is disabled by administrator Security Policy."})
+		return
+	}
+	if allowed, retrySec := s.checkEmailVerifyIPRateLimitLocked(r); !allowed {
+		s.mu.Unlock()
+		writeJSON(w, http.StatusTooManyRequests, map[string]any{
+			"error":         "rate_limited",
+			"retryAfterSec": retrySec,
+			"message":       fmt.Sprintf("Too many requests. Please wait %ds before trying again.", retrySec),
+		})
+		return
+	}
+	for _, u := range s.users {
+		if strings.EqualFold(u.Email, normEmail) {
+			s.mu.Unlock()
+			writeJSON(w, http.StatusConflict, map[string]any{"error": "email_exists", "message": "An account with this email already exists. Please sign in instead."})
+			return
+		}
+	}
+	s.mu.Unlock()
+
+	// Phase 2: Argon2id password hashing outside global mutex.
+	pwHash, err := auth.HashPasswordArgon2id(body.Password)
+	if err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]any{"error": "hash_failed", "message": "Failed to secure password."})
+		return
+	}
+
+	// Phase 3: create user and persist under write lock.
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	for _, u := range s.users {
+		if strings.EqualFold(u.Email, normEmail) {
+			writeJSON(w, http.StatusConflict, map[string]any{"error": "email_exists", "message": "An account with this email already exists. Please sign in instead."})
+			return
+		}
+	}
+
+	nowISO := time.Now().UTC().Format(time.RFC3339)
+	displayName := strings.TrimSpace(body.DisplayName)
+	if displayName == "" {
+		displayName = strings.Split(normEmail, "@")[0]
+	}
+	if len(displayName) > 80 {
+		displayName = displayName[:80]
+	}
+
+	requireVerify := s.policy.RequireEmailVerification
+	methods := defaultUserAuthMethods()
+	newUser := identityUser{
+		ID:             "usr_" + randomHex(4),
+		Email:          normEmail,
+		EmailVerified:  !requireVerify,
+		DisplayName:    displayName,
+		Role:           "member",
+		Status:         "active",
+		PasswordAlgo:   "argon2id",
+		PasswordHash:   pwHash,
+		TotpEnabled:    false,
+		PasskeyCount:   0,
+		AllowedMethods: &methods,
+		Identities:     []userIdentityLink{},
+		CreatedAt:      nowISO,
+		LastLoginAt:    nowISO,
+	}
+	s.users = append([]identityUser{newUser}, s.users...)
+	s.persistUserLocked(newUser)
+	s.persistUserAllowedMethodsLocked()
+
+	if requireVerify {
+		s.issueEmailVerificationChallengeLocked(r, newUser, true)
+		writeJSON(w, http.StatusCreated, map[string]any{
+			"ok":                        true,
+			"requiresEmailVerification": true,
+			"email":                     newUser.Email,
+			"expiresInSec":              int(emailVerificationTTL.Seconds()),
+			"cooldownSec":               int(emailVerificationCooldown.Seconds()),
+			"cacheBackend":              s.activeCacheModeLocked(),
+			"message":                   "Account created. Please verify your email address using the 6-digit code or verification link.",
+		})
+		return
+	}
+
+	sessUser := authUser{
+		Sub:           newUser.ID,
+		Email:         newUser.Email,
+		EmailVerified: true,
+		Name:          newUser.DisplayName,
+		Role:          "member",
+		Provider:      "argon2id_password",
+	}
+	sessTok := "wm_sess_" + randomHex(18)
+	s.persistSessionLocked(sessTok, sessUser)
+	s.setSessionCookie(w, r, sessTok)
+	writeJSON(w, http.StatusCreated, map[string]any{
+		"ok":                        true,
+		"requiresEmailVerification": false,
+		"user":                      sessUser,
+		"sessionToken":              sessTok,
+	})
+}
+
+// POST /api/auth/email-verification/send — Anti-enumeration verification send/resend with IP & 60s email cooldown.
+func (s *appServer) handleSendEmailVerification(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		Email string `json:"email"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]any{"error": "invalid_json", "message": "Invalid JSON payload."})
+		return
+	}
+
+	normEmail := strings.ToLower(strings.TrimSpace(body.Email))
+	if !isValidEmailAddr(normEmail) {
+		writeJSON(w, http.StatusBadRequest, map[string]any{"error": "invalid_email", "message": "Please enter a valid email address."})
+		return
+	}
+
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	if allowed, retrySec := s.checkEmailVerifyIPRateLimitLocked(r); !allowed {
+		writeJSON(w, http.StatusTooManyRequests, map[string]any{
+			"error":         "rate_limited",
+			"retryAfterSec": retrySec,
+			"message":       fmt.Sprintf("Too many requests. Please wait %ds before trying again.", retrySec),
+		})
+		return
+	}
+
+	matchedIdx := -1
+	for i := range s.users {
+		if strings.EqualFold(s.users[i].Email, normEmail) {
+			matchedIdx = i
+			break
+		}
+	}
+
+	genericResp := map[string]any{
+		"sent":         true,
+		"email":        normEmail,
+		"expiresInSec": int(emailVerificationTTL.Seconds()),
+		"cooldownSec":  int(emailVerificationCooldown.Seconds()),
+		"cacheBackend": s.activeCacheModeLocked(),
+		"message":      "If an unverified account exists for this email, a verification code and link have been sent.",
+	}
+
+	// Anti-enumeration: identical 200 OK response when account does not exist, is banned, or is already verified.
+	if matchedIdx < 0 || s.users[matchedIdx].Status != "active" || s.users[matchedIdx].EmailVerified {
+		writeJSON(w, http.StatusOK, genericResp)
+		return
+	}
+
+	retryAfterSec, rateLimited := s.issueEmailVerificationChallengeLocked(r, s.users[matchedIdx], false)
+	if rateLimited {
+		writeJSON(w, http.StatusTooManyRequests, map[string]any{
+			"error":         "verification_cooldown",
+			"retryAfterSec": retryAfterSec,
+			"message":       fmt.Sprintf("Verification email was recently sent. Please wait %ds before requesting another.", retryAfterSec),
+		})
+		return
+	}
+
+	writeJSON(w, http.StatusOK, genericResp)
+}
+
+// POST /api/auth/email-verification/verify — Verifies 6-digit code (constant-time, max 5 attempts) or single-use link token.
+func (s *appServer) handleVerifyEmail(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		Email    string `json:"email"`
+		Code     string `json:"code"`
+		Token    string `json:"token"`
+		ClientID string `json:"clientId"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]any{"error": "invalid_json", "message": "Invalid JSON payload."})
+		return
+	}
+
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	if allowed, retrySec := s.checkEmailVerifyIPRateLimitLocked(r); !allowed {
+		writeJSON(w, http.StatusTooManyRequests, map[string]any{
+			"error":         "rate_limited",
+			"retryAfterSec": retrySec,
+			"message":       fmt.Sprintf("Too many verification attempts. Please wait %ds.", retrySec),
+		})
+		return
+	}
+
+	var verifiedEmail string
+	tok := strings.TrimSpace(body.Token)
+	if tok != "" {
+		if !strings.HasPrefix(tok, "wm_ev_") {
+			writeJSON(w, http.StatusBadRequest, map[string]any{
+				"error":   "invalid_verification_token",
+				"message": "Invalid email verification link.",
+			})
+			return
+		}
+		foundEmail, ok := s.cacheGetLocked("email_verify:token:" + tok)
+		if !ok || foundEmail == "" {
+			writeJSON(w, http.StatusUnauthorized, map[string]any{
+				"error":   "expired_verification_token",
+				"message": "Verification link expired or already used. Please request a new verification email.",
+			})
+			return
+		}
+		verifiedEmail = strings.ToLower(strings.TrimSpace(foundEmail))
+		s.cacheDeleteLocked("email_verify:token:" + tok)
+		s.cacheDeleteLocked("email_verify:code:" + verifiedEmail)
+	} else {
+		normEmail := strings.ToLower(strings.TrimSpace(body.Email))
+		code := strings.TrimSpace(body.Code)
+		if !isValidEmailAddr(normEmail) || !sixDigitVerifyCodeRe.MatchString(code) {
+			writeJSON(w, http.StatusBadRequest, map[string]any{
+				"error":   "invalid_verification_code",
+				"message": "Please provide your email and the 6-digit verification code.",
+			})
+			return
+		}
+		codeKey := "email_verify:code:" + normEmail
+		rawRec, ok := s.cacheGetLocked(codeKey)
+		if !ok {
+			writeJSON(w, http.StatusUnauthorized, map[string]any{
+				"error":   "expired_verification_code",
+				"message": "Verification code expired or not requested. Please resend a new code.",
+			})
+			return
+		}
+		var rec emailVerifyRecord
+		if err := json.Unmarshal([]byte(rawRec), &rec); err != nil {
+			s.cacheDeleteLocked(codeKey)
+			writeJSON(w, http.StatusUnauthorized, map[string]any{
+				"error":   "expired_verification_code",
+				"message": "Verification challenge expired. Please request a new code.",
+			})
+			return
+		}
+
+		if subtle.ConstantTimeCompare([]byte(rec.Code), []byte(code)) != 1 {
+			rec.Attempts++
+			if rec.Attempts >= maxEmailVerificationAttempts {
+				s.cacheDeleteLocked(codeKey)
+				if rec.Token != "" {
+					s.cacheDeleteLocked("email_verify:token:" + rec.Token)
+				}
+				writeJSON(w, http.StatusTooManyRequests, map[string]any{
+					"error":   "too_many_attempts",
+					"message": "Too many incorrect attempts. This verification code has been invalidated; please request a new one.",
+				})
+				return
+			}
+			updatedBytes, _ := json.Marshal(rec)
+			s.cacheSetLocked(codeKey, string(updatedBytes), emailVerificationTTL)
+			remain := maxEmailVerificationAttempts - rec.Attempts
+			writeJSON(w, http.StatusUnauthorized, map[string]any{
+				"error":             "invalid_verification_code",
+				"attemptsRemaining": remain,
+				"message":           fmt.Sprintf("Incorrect 6-digit verification code (%d attempt(s) remaining).", remain),
+			})
+			return
+		}
+
+		verifiedEmail = normEmail
+		s.cacheDeleteLocked(codeKey)
+		if rec.Token != "" {
+			s.cacheDeleteLocked("email_verify:token:" + rec.Token)
+		}
+	}
+
+	userIdx := -1
+	for i := range s.users {
+		if strings.EqualFold(s.users[i].Email, verifiedEmail) {
+			userIdx = i
+			break
+		}
+	}
+	if userIdx < 0 {
+		writeJSON(w, http.StatusNotFound, map[string]any{"error": "user_not_found", "message": "Account not found."})
+		return
+	}
+	if s.users[userIdx].Status != "active" {
+		writeJSON(w, http.StatusForbidden, map[string]any{"error": "account_banned", "message": "This account has been suspended by an administrator."})
+		return
+	}
+
+	s.users[userIdx].EmailVerified = true
+	s.users[userIdx].LastLoginAt = time.Now().UTC().Format(time.RFC3339)
+	s.persistUserLocked(s.users[userIdx])
+
+	// Security invariant: never let email verification alone mint a super_admin session.
+	if s.users[userIdx].Role == "super_admin" {
+		writeJSON(w, http.StatusOK, map[string]any{
+			"ok":             true,
+			"verified":       true,
+			"email":          s.users[userIdx].Email,
+			"requiresSignIn": true,
+			"message":        "Email verified successfully. Please sign in with your password.",
+		})
+		return
+	}
+
+	issued := s.issueSessionForUserLocked(
+		r,
+		s.users[userIdx],
+		body.ClientID,
+		"Email Verified",
+		"email_verified",
+		"email_verified",
+	)
+	if tokStr, ok := issued["sessionToken"].(string); ok && tokStr != "" {
+		s.setSessionCookie(w, r, tokStr)
+	}
+	issued["ok"] = true
+	issued["verified"] = true
+	issued["email"] = s.users[userIdx].Email
+	writeJSON(w, http.StatusOK, issued)
+}
+
+// POST /api/users/{id}/verification/send — Admin endpoint to resend verification email for an unverified user.
+func (s *appServer) handleAdminSendEmailVerification(w http.ResponseWriter, r *http.Request) {
+	id := strings.TrimSpace(r.PathValue("id"))
+
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	idx := -1
+	for i := range s.users {
+		if s.users[i].ID == id {
+			idx = i
+			break
+		}
+	}
+	if idx < 0 {
+		writeJSON(w, http.StatusNotFound, map[string]any{"error": "not_found", "message": "User not found."})
+		return
+	}
+	u := s.users[idx]
+	if u.Status != "active" {
+		writeJSON(w, http.StatusForbidden, map[string]any{"error": "account_banned", "message": "Cannot send verification email to a suspended account."})
+		return
+	}
+	if u.EmailVerified {
+		writeJSON(w, http.StatusBadRequest, map[string]any{"error": "already_verified", "message": "This user's email address is already verified."})
+		return
+	}
+
+	s.issueEmailVerificationChallengeLocked(r, u, true)
+	writeJSON(w, http.StatusOK, map[string]any{
+		"ok":           true,
+		"sent":         true,
+		"userId":       u.ID,
+		"email":        u.Email,
+		"expiresInSec": int(emailVerificationTTL.Seconds()),
+		"cacheBackend": s.activeCacheModeLocked(),
+		"message":      fmt.Sprintf("Verification email dispatched to %s.", u.Email),
+	})
+}
