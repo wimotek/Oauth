@@ -22,9 +22,10 @@ import { toast } from '../lib/toast';
 interface SmtpConfigSectionProps {
   locale: Locale;
   sessionToken: string;
+  onSmtpStatusChange?: (configured: boolean) => void;
 }
 
-export function SmtpConfigSection({ locale, sessionToken }: SmtpConfigSectionProps) {
+export function SmtpConfigSection({ locale, sessionToken, onSmtpStatusChange }: SmtpConfigSectionProps) {
   const isZh = locale === 'zh-CN' || locale === 'zh-TW';
 
   const [loading, setLoading] = useState(true);
@@ -69,7 +70,8 @@ export function SmtpConfigSection({ locale, sessionToken }: SmtpConfigSectionPro
     setFromName(dto.fromName || 'Wimotek OAuth');
     setPassword('');
     setClearPassword(false);
-  }, []);
+    onSmtpStatusChange?.(Boolean(dto.configured));
+  }, [onSmtpStatusChange]);
 
   const fetchSmtpConfig = useCallback(async () => {
     setLoading(true);

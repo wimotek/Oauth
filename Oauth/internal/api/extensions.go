@@ -1097,6 +1097,16 @@ func (s *appServer) handleSocialRegister(w http.ResponseWriter, r *http.Request)
 		CreatedAt:      nowISO,
 		LastLoginAt:    nowISO,
 	}
+	if s.policy.RequireEmailVerification && !emailVerified {
+		if _, _, smtpConfigured := s.resolveEffectiveSMTPConfigLocked(); !smtpConfigured {
+			writeJSON(w, http.StatusServiceUnavailable, map[string]any{
+				"error":   "smtp_not_configured",
+				"message": "SMTP mail server is not configured. Please ask the administrator to configure and enable SMTP in Security Policy before registering with an unverified email.",
+			})
+			return
+		}
+	}
+
 	s.users = append([]identityUser{newUser}, s.users...)
 	s.persistUserLocked(newUser)
 	s.persistIdentityLocked(newUser.ID, newIdent)

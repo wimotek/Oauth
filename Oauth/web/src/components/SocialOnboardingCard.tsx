@@ -29,6 +29,7 @@ export interface PendingSocialProfile {
 interface SocialOnboardingCardProps {
   locale: Locale;
   pendingToken: string;
+  smtpConfigured?: boolean;
   onCancel: () => void;
   onCompleted: (result: {
     action: 'bound_existing_account' | 'registered_new_account';
@@ -41,6 +42,7 @@ interface SocialOnboardingCardProps {
 export function SocialOnboardingCard({
   locale,
   pendingToken,
+  smtpConfigured,
   onCancel,
   onCompleted,
 }: SocialOnboardingCardProps) {
@@ -585,6 +587,18 @@ export function SocialOnboardingCard({
                   className="w-full px-3 py-2 text-xs rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-white"
                 />
               </div>
+
+              {smtpConfigured === false &&
+                !(profile.emailVerified && profile.email.toLowerCase() === regEmail.trim().toLowerCase()) && (
+                  <div className="p-2.5 rounded-lg bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-900/60 flex items-start gap-2 text-[11px] text-amber-800 dark:text-amber-300 leading-relaxed">
+                    <AlertCircle className="w-3.5 h-3.5 shrink-0 mt-0.5" />
+                    <span>
+                      {isZh
+                        ? '当前未配置 SMTP 邮件服务器，无法对未验证邮箱发送认证邮件，请联系管理员先在后台配置 SMTP。'
+                        : 'SMTP mail server is not configured. Please ask an administrator to configure SMTP before registering an unverified email.'}
+                    </span>
+                  </div>
+                )}
 
               <button
                 type="submit"

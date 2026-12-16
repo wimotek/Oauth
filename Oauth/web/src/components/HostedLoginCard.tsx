@@ -46,6 +46,7 @@ interface HostedLoginCardProps {
   locale: Locale;
   connectors: SocialConnector[];
   authPolicy?: AuthPolicyConfig;
+  smtpConfigured?: boolean;
   theme?: LoginThemeConfig;
   clientId?: string;
   rtl?: boolean;
@@ -72,6 +73,7 @@ export function HostedLoginCard({
   locale,
   connectors,
   authPolicy,
+  smtpConfigured,
   theme,
   clientId = 'wimotek_erp_portal',
   rtl = false,
@@ -931,6 +933,25 @@ ${resolvedTheme.customCss || ''}
               </button>
             </div>
           </div>
+
+          {passwordSubMode === 'register' && policy.requireEmailVerification !== false && (
+            smtpConfigured === false ? (
+              <div className="p-2.5 rounded-lg bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-900/60 flex items-start gap-2 text-[11px] text-amber-800 dark:text-amber-300 leading-relaxed">
+                <AlertCircle className="w-3.5 h-3.5 shrink-0 mt-0.5" />
+                <span>
+                  {isZh
+                    ? '当前尚未配置 SMTP 邮件服务器，无法发送注册邮箱验证码。请管理员前往后台「安全策略 → SMTP 邮件服务器」完成配置后再开放注册。'
+                    : 'SMTP mail server is not configured yet. An administrator must configure SMTP in Security Policy before new users can register.'}
+                </span>
+              </div>
+            ) : (
+              <p className={`text-[11px] leading-relaxed ${mutedTextClass}`}>
+                {isZh
+                  ? '注册后将向该邮箱发送 6 位认证码与验证链接，需完成邮箱认证后方可登录。'
+                  : 'A 6-digit verification code and confirmation link will be sent to verify your email before sign-in.'}
+              </p>
+            )
+          )}
 
           {policy.captchaProvider !== 'none' && (
             <label

@@ -12,14 +12,17 @@ import {
   KeyRound,
   ShieldAlert,
   Trash2,
+  ArrowUpRight,
 } from 'lucide-react';
 import type { Locale, SigningKeyStatus, SystemConfig } from '../types';
 import { TRANSLATIONS } from '../lib/i18n';
 import { toast } from '../lib/toast';
 import { DatabaseBackupSection } from './DatabaseBackupSection';
+import { RedisConfigSection } from './RedisConfigSection';
 
 interface OverviewViewProps {
   locale: Locale;
+  sessionToken: string;
   config: SystemConfig;
   counts: { applications: number; enabledConnectors: number; totalConnectors: number };
   jwksKid: string;
@@ -31,10 +34,16 @@ interface OverviewViewProps {
     graceMinutes?: number
   ) => Promise<{ ok: boolean; mode: 'graceful' | 'emergency'; previousKid: string; jwksKid: string; signingKeyStatus: SigningKeyStatus } | null>;
   onPurgeRetiringKeys: () => Promise<void>;
+  onNavigate: (tab: 'applications' | 'connectors' | 'users' | 'security' | 'platform_users') => void;
+  onRedisUpdated?: (payload: {
+    config: SystemConfig;
+    cacheStats: { mode: string; redisKeys: number; sqlFallbackKeys: number };
+  }) => void;
 }
 
 export function OverviewView({
   locale,
+  sessionToken,
   config,
   counts,
   jwksKid,
@@ -43,8 +52,15 @@ export function OverviewView({
   onSimulateCacheFailover,
   onRotateSigningKey,
   onPurgeRetiringKeys,
+  onNavigate,
+  onRedisUpdated,
 }: OverviewViewProps) {
   const t = TRANSLATIONS[locale];
+  const isZh = locale === 'zh-CN' || locale === 'zh-TW';
+
+  function scrollToSection(sectionId: string) {
+    document.getElementById(sectionId)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  }
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
   const [showSigningKey, setShowSigningKey] = useState(false);
   const [liveJson, setLiveJson] = useState<{ title: string; body: string } | null>(null);
@@ -171,35 +187,76 @@ export function OverviewView({
       </div>
 
       {/* Key Operational Summary Row */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 border border-slate-200 dark:border-slate-800 rounded-xl bg-white dark:bg-[#111827] divide-y sm:divide-y-0 sm:divide-x divide-slate-200 dark:divide-slate-800">
-        <div className="p-5">
-          <div className="text-xs font-medium text-slate-500 dark:text-slate-400">{t.navApplications}</div>
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 border border-slate-200 dark:border-slate-800 rounded-xl bg-white dark:bg-[#111827] divide-y sm:divide-y-0 sm:divide-x divide-slate-200 dark:divide-slate-800 overflow-hidden">
+        <button
+          type="button"
+          onClick={() => onNavigate('applications')}
+          className="group p-5 text-left hover:bg-slate-50 dark:hover:bg-slate-800/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-indigo-500 transition-colors cursor-pointer"
+        >
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-xs font-medium text-slate-500 dark:text-slate-400 group-hover:text-indigo-600 dark:group-hover:text-indigo-400 transition-colors">
+              {t.navApplications}
+            </span>
+            <ArrowUpRight className="w-3.5 h-3.5 text-slate-400 group-hover:text-indigo-600 dark:group-hover:text-indigo-400 group-hover:translate-x-0.5 group-hover:-translate-y-0.5 transition-all shrink-0" />
+          </div>
           <div className="mt-2 font-mono text-2xl font-semibold tabular-nums text-slate-900 dark:text-white">
             {counts.applications}
           </div>
-          <div className="mt-1 text-xs text-slate-500 dark:text-slate-400">OIDC PKCE S256 clients</div>
-        </div>
+          <div className="mt-1 text-xs text-slate-500 dark:text-slate-400">
+            {isZh ? '点击管理 OIDC PKCE 应用' : 'OIDC PKCE S256 clients'}
+          </div>
+        </button>
 
-        <div className="p-5">
-          <div className="text-xs font-medium text-slate-500 dark:text-slate-400">{t.navConnectors}</div>
+        <button
+          type="button"
+          onClick={() => onNavigate('connectors')}
+          className="group p-5 text-left hover:bg-slate-50 dark:hover:bg-slate-800/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-indigo-500 transition-colors cursor-pointer"
+        >
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-xs font-medium text-slate-500 dark:text-slate-400 group-hover:text-indigo-600 dark:group-hover:text-indigo-400 transition-colors">
+              {t.navConnectors}
+            </span>
+            <ArrowUpRight className="w-3.5 h-3.5 text-slate-400 group-hover:text-indigo-600 dark:group-hover:text-indigo-400 group-hover:translate-x-0.5 group-hover:-translate-y-0.5 transition-all shrink-0" />
+          </div>
           <div className="mt-2 font-mono text-2xl font-semibold tabular-nums text-slate-900 dark:text-white">
             {counts.enabledConnectors} / {counts.totalConnectors}
           </div>
-          <div className="mt-1 text-xs text-slate-500 dark:text-slate-400">Active social adapters</div>
-        </div>
+          <div className="mt-1 text-xs text-slate-500 dark:text-slate-400">
+            {isZh ? '点击配置社交登录适配器' : 'Active social adapters'}
+          </div>
+        </button>
 
-        <div className="p-5">
+        <div
+          role="button"
+          tabIndex={0}
+          onClick={() => scrollToSection('rs256-key-rotation')}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter' || e.key === ' ') {
+              e.preventDefault();
+              scrollToSection('rs256-key-rotation');
+            }
+          }}
+          className="group p-5 text-left hover:bg-slate-50 dark:hover:bg-slate-800/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-indigo-500 transition-colors cursor-pointer"
+        >
           <div className="flex items-center justify-between gap-2">
-            <div className="text-xs font-medium text-slate-500 dark:text-slate-400">RS256 Signing Key</div>
-            <button
-              type="button"
-              onClick={() => setShowSigningKey((v) => !v)}
-              aria-label={showSigningKey ? 'Hide RS256 signing key' : 'Show RS256 signing key'}
-              title={showSigningKey ? 'Hide key ID' : 'Show key ID'}
-              className="p-1 rounded-md text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
-            >
-              {showSigningKey ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
-            </button>
+            <span className="text-xs font-medium text-slate-500 dark:text-slate-400 group-hover:text-indigo-600 dark:group-hover:text-indigo-400 transition-colors">
+              RS256 Signing Key
+            </span>
+            <div className="flex items-center gap-1">
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  setShowSigningKey((v) => !v);
+                }}
+                aria-label={showSigningKey ? 'Hide RS256 signing key' : 'Show RS256 signing key'}
+                title={showSigningKey ? 'Hide key ID' : 'Show key ID'}
+                className="p-1 rounded-md text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
+              >
+                {showSigningKey ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
+              </button>
+              <ArrowUpRight className="w-3.5 h-3.5 text-slate-400 group-hover:text-indigo-600 dark:group-hover:text-indigo-400 group-hover:translate-x-0.5 group-hover:-translate-y-0.5 transition-all shrink-0" />
+            </div>
           </div>
           <div className="mt-2 font-mono text-lg font-semibold tabular-nums text-slate-900 dark:text-white truncate">
             {showSigningKey ? (jwksKid || '—') : '••••••••••••'}
@@ -209,8 +266,17 @@ export function OverviewView({
           </div>
         </div>
 
-        <div className="p-5">
-          <div className="text-xs font-medium text-slate-500 dark:text-slate-400">{t.cacheEngineTitle}</div>
+        <button
+          type="button"
+          onClick={() => scrollToSection('redis-config')}
+          className="group p-5 text-left hover:bg-slate-50 dark:hover:bg-slate-800/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-indigo-500 transition-colors cursor-pointer"
+        >
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-xs font-medium text-slate-500 dark:text-slate-400 group-hover:text-indigo-600 dark:group-hover:text-indigo-400 transition-colors">
+              {t.cacheEngineTitle}
+            </span>
+            <ArrowUpRight className="w-3.5 h-3.5 text-slate-400 group-hover:text-indigo-600 dark:group-hover:text-indigo-400 group-hover:translate-x-0.5 group-hover:-translate-y-0.5 transition-all shrink-0" />
+          </div>
           <div className="mt-2 text-lg font-semibold text-slate-900 dark:text-white flex items-center gap-2">
             <span className={config.activeCacheMode === 'redis' ? 'text-emerald-600 dark:text-emerald-400' : 'text-amber-600 dark:text-amber-400'}>
               {config.activeCacheMode === 'redis' ? 'Redis Active' : 'SQL Fallback'}
@@ -219,7 +285,7 @@ export function OverviewView({
           <div className="mt-1 text-xs text-slate-500 dark:text-slate-400 font-mono tabular-nums">
             Redis: {cacheStats.redisKeys} · SQL: {cacheStats.sqlFallbackKeys}
           </div>
-        </div>
+        </button>
       </div>
 
       {/* OIDC Protocol Endpoints Table */}
@@ -368,8 +434,19 @@ export function OverviewView({
         </section>
       </div>
 
+      {/* Redis Cache Server Settings (Live Hot-Reload & Encrypted AUTH) */}
+      <RedisConfigSection
+        id="redis-config"
+        locale={locale}
+        sessionToken={sessionToken}
+        onRedisUpdated={onRedisUpdated}
+      />
+
       {/* RS256 Signing Key Rotation & Emergency Revocation */}
-      <section className="bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 rounded-xl overflow-hidden">
+      <section
+        id="rs256-key-rotation"
+        className="scroll-mt-24 bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 rounded-xl overflow-hidden"
+      >
         <div className="px-6 py-4 border-b border-slate-200 dark:border-slate-800 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
           <div className="flex items-center gap-2.5">
             <KeyRound className="w-4 h-4 text-indigo-600 dark:text-indigo-400" />

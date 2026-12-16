@@ -28,6 +28,7 @@ interface SecurityPolicyViewProps {
   sessionToken: string;
   issuerUrl?: string;
   onSavePolicy: (next: AuthPolicyConfig) => Promise<void>;
+  onSmtpStatusChange?: (configured: boolean) => void;
 }
 
 export function SecurityPolicyView({
@@ -36,6 +37,7 @@ export function SecurityPolicyView({
   sessionToken,
   issuerUrl,
   onSavePolicy,
+  onSmtpStatusChange,
 }: SecurityPolicyViewProps) {
   const t = TRANSLATIONS[locale];
   const [draft, setDraft] = useState<AuthPolicyConfig>(policy);
@@ -485,7 +487,11 @@ export function SecurityPolicyView({
       </form>
 
       {/* SMTP Mail Server Configuration (Email Verification & Email OTP Delivery) */}
-      <SmtpConfigSection locale={locale} sessionToken={sessionToken} />
+      <SmtpConfigSection
+        locale={locale}
+        sessionToken={sessionToken}
+        onSmtpStatusChange={onSmtpStatusChange}
+      />
 
       {/* Interactive TOTP 2FA Enrollment (Modal QR Flow) */}
       <section className="bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 rounded-xl p-6 space-y-4">

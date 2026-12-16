@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"log"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -25,6 +26,7 @@ type Cache interface {
 // rate limits, and token blacklists. If Redis is unconfigured or drops out at runtime,
 // it transparently falls back to the SQL `sys_caches` table with periodic expiry cleanup.
 type ResilientCache struct {
+	mu           sync.RWMutex
 	rdb          *redis.Client
 	db           *sql.DB
 	driver       string
@@ -50,16 +52,46 @@ func NewResilientCache(rdb *redis.Client, db *sql.DB, driver string) *ResilientC
 	return c
 }
 
+// Reconfigure hot-swaps the underlying Redis client at runtime (e.g., from Admin Console settings).
+// Passing nil switches cleanly to SQL sys_caches fallback mode and closes any previous Redis client.
+func (c *ResilientCache) Reconfigure(next *redis.Client) {
+	healthy := false
+	if next != nil {
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		if err := next.Ping(ctx).Err(); err == nil {
+			healthy = true
+		}
+		cancel()
+	}
+
+	c.mu.Lock()
+	old := c.rdb
+	c.rdb = next
+	c.redisHealthy.Store(healthy)
+	c.mu.Unlock()
+
+	if old != nil {
+		_ = old.Close()
+	}
+}
+
+func (c *ResilientCache) currentRedis() *redis.Client {
+	c.mu.RLock()
+	rdb := c.rdb
+	c.mu.RUnlock()
+	return rdb
+}
+
 func (c *ResilientCache) Mode() string {
-	if c.rdb != nil && c.redisHealthy.Load() {
+	if c.currentRedis() != nil && c.redisHealthy.Load() {
 		return "redis"
 	}
 	return "sql_fallback"
 }
 
 func (c *ResilientCache) Set(ctx context.Context, key, value string, ttl time.Duration) error {
-	if c.rdb != nil {
-		if err := c.rdb.Set(ctx, key, value, ttl).Err(); err == nil {
+	if rdb := c.currentRedis(); rdb != nil {
+		if err := rdb.Set(ctx, key, value, ttl).Err(); err == nil {
 			c.redisHealthy.Store(true)
 			return nil
 		} else {
@@ -71,8 +103,8 @@ func (c *ResilientCache) Set(ctx context.Context, key, value string, ttl time.Du
 }
 
 func (c *ResilientCache) Get(ctx context.Context, key string) (string, error) {
-	if c.rdb != nil {
-		val, err := c.rdb.Get(ctx, key).Result()
+	if rdb := c.currentRedis(); rdb != nil {
+		val, err := rdb.Get(ctx, key).Result()
 		if err == nil {
 			c.redisHealthy.Store(true)
 			return val, nil
@@ -89,8 +121,8 @@ func (c *ResilientCache) Get(ctx context.Context, key string) (string, error) {
 }
 
 func (c *ResilientCache) Delete(ctx context.Context, key string) error {
-	if c.rdb != nil {
-		_ = c.rdb.Del(ctx, key).Err()
+	if rdb := c.currentRedis(); rdb != nil {
+		_ = rdb.Del(ctx, key).Err()
 	}
 	_, err := c.db.ExecContext(ctx, `DELETE FROM sys_caches WHERE cache_key = ?`, key)
 	return err
@@ -144,8 +176,12 @@ func (c *ResilientCache) gcLoop() {
 
 func (c *ResilientCache) Close() error {
 	close(c.stopGC)
-	if c.rdb != nil {
-		return c.rdb.Close()
+	c.mu.Lock()
+	rdb := c.rdb
+	c.rdb = nil
+	c.mu.Unlock()
+	if rdb != nil {
+		return rdb.Close()
 	}
 	return nil
 }

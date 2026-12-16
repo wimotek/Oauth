@@ -194,6 +194,16 @@ func (s *appServer) handleRegister(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusForbidden, map[string]any{"error": "auth_method_disabled", "message": "Email + Password registration is disabled by administrator Security Policy."})
 		return
 	}
+	if s.policy.RequireEmailVerification {
+		if _, _, smtpConfigured := s.resolveEffectiveSMTPConfigLocked(); !smtpConfigured {
+			s.mu.Unlock()
+			writeJSON(w, http.StatusServiceUnavailable, map[string]any{
+				"error":   "smtp_not_configured",
+				"message": "SMTP mail server is not configured. Please configure and enable SMTP in Security Policy before registering new accounts.",
+			})
+			return
+		}
+	}
 	if allowed, retrySec := s.checkEmailVerifyIPRateLimitLocked(r); !allowed {
 		s.mu.Unlock()
 		writeJSON(w, http.StatusTooManyRequests, map[string]any{
@@ -240,6 +250,15 @@ func (s *appServer) handleRegister(w http.ResponseWriter, r *http.Request) {
 	}
 
 	requireVerify := s.policy.RequireEmailVerification
+	if requireVerify {
+		if _, _, smtpConfigured := s.resolveEffectiveSMTPConfigLocked(); !smtpConfigured {
+			writeJSON(w, http.StatusServiceUnavailable, map[string]any{
+				"error":   "smtp_not_configured",
+				"message": "SMTP mail server is not configured. Please configure and enable SMTP in Security Policy before registering new accounts.",
+			})
+			return
+		}
+	}
 	methods := defaultUserAuthMethods()
 	newUser := identityUser{
 		ID:             "usr_" + randomHex(4),
@@ -318,6 +337,13 @@ func (s *appServer) handleSendEmailVerification(w http.ResponseWriter, r *http.R
 			"error":         "rate_limited",
 			"retryAfterSec": retrySec,
 			"message":       fmt.Sprintf("Too many requests. Please wait %ds before trying again.", retrySec),
+		})
+		return
+	}
+	if _, _, smtpConfigured := s.resolveEffectiveSMTPConfigLocked(); !smtpConfigured {
+		writeJSON(w, http.StatusServiceUnavailable, map[string]any{
+			"error":   "smtp_not_configured",
+			"message": "SMTP mail server is not configured. Please configure and enable SMTP in Security Policy first.",
 		})
 		return
 	}
@@ -540,6 +566,13 @@ func (s *appServer) handleAdminSendEmailVerification(w http.ResponseWriter, r *h
 		writeJSON(w, http.StatusBadRequest, map[string]any{"error": "already_verified", "message": "This user's email address is already verified."})
 		return
 	}
+	if _, _, smtpConfigured := s.resolveEffectiveSMTPConfigLocked(); !smtpConfigured {
+		writeJSON(w, http.StatusServiceUnavailable, map[string]any{
+			"error":   "smtp_not_configured",
+			"message": "SMTP mail server is not configured. Please configure and enable SMTP in Security Policy before sending verification emails.",
+		})
+		return
+	}
 
 	s.issueEmailVerificationChallengeLocked(r, u, true)
 	writeJSON(w, http.StatusOK, map[string]any{
@@ -550,5 +583,255 @@ func (s *appServer) handleAdminSendEmailVerification(w http.ResponseWriter, r *h
 		"expiresInSec": int(emailVerificationTTL.Seconds()),
 		"cacheBackend": s.activeCacheModeLocked(),
 		"message":      fmt.Sprintf("Verification email dispatched to %s.", u.Email),
+	})
+}
+
+type emailChangeRecord struct {
+	Code         string `json:"code"`
+	UserID       string `json:"userId"`
+	CurrentEmail string `json:"currentEmail"`
+	NewEmail     string `json:"newEmail"`
+	Attempts     int    `json:"attempts"`
+	IssuedAt     int64  `json:"issuedAt"`
+}
+
+// POST /api/auth/email-change/request — Authenticated user requests email change; requires configured SMTP & sends 6-digit code.
+func (s *appServer) handleRequestEmailChange(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		NewEmail string `json:"newEmail"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]any{"error": "invalid_json", "message": "Invalid JSON payload."})
+		return
+	}
+
+	newEmail := strings.ToLower(strings.TrimSpace(body.NewEmail))
+	if !isValidEmailAddr(newEmail) {
+		writeJSON(w, http.StatusBadRequest, map[string]any{"error": "invalid_email", "message": "Please enter a valid new email address."})
+		return
+	}
+
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	actor, ok, _ := s.resolveConsoleActorLocked(r)
+	if !ok {
+		writeJSON(w, http.StatusUnauthorized, map[string]any{"error": "unauthorized", "message": "Please sign in first."})
+		return
+	}
+
+	if allowed, retrySec := s.checkEmailVerifyIPRateLimitLocked(r); !allowed {
+		writeJSON(w, http.StatusTooManyRequests, map[string]any{
+			"error":         "rate_limited",
+			"retryAfterSec": retrySec,
+			"message":       fmt.Sprintf("Too many requests. Please wait %ds before trying again.", retrySec),
+		})
+		return
+	}
+
+	if strings.EqualFold(actor.Email, newEmail) {
+		writeJSON(w, http.StatusBadRequest, map[string]any{"error": "same_email", "message": "New email must be different from your current email."})
+		return
+	}
+
+	for _, u := range s.users {
+		if u.ID != actor.Sub && strings.EqualFold(u.Email, newEmail) {
+			writeJSON(w, http.StatusConflict, map[string]any{"error": "email_exists", "message": "This email address is already registered to another account."})
+			return
+		}
+	}
+	for _, pu := range s.platformUsers {
+		if pu.ID != actor.Sub && strings.EqualFold(pu.Email, newEmail) {
+			writeJSON(w, http.StatusConflict, map[string]any{"error": "email_exists", "message": "This email address is already registered to another platform account."})
+			return
+		}
+	}
+
+	smtpCfg, _, smtpConfigured := s.resolveEffectiveSMTPConfigLocked()
+	if !smtpConfigured {
+		writeJSON(w, http.StatusServiceUnavailable, map[string]any{
+			"error":   "smtp_not_configured",
+			"message": "SMTP mail server is not configured. Please configure and enable SMTP in Security Policy before changing your email.",
+		})
+		return
+	}
+
+	cooldownKey := "email_change:cooldown:" + actor.Sub
+	if rawTs, found := s.cacheGetLocked(cooldownKey); found {
+		if lastUnix, err := strconv.ParseInt(rawTs, 10, 64); err == nil {
+			elapsed := time.Since(time.Unix(lastUnix, 0))
+			if elapsed < emailVerificationCooldown {
+				remain := int((emailVerificationCooldown - elapsed).Seconds()) + 1
+				if remain < 1 {
+					remain = 1
+				}
+				writeJSON(w, http.StatusTooManyRequests, map[string]any{
+					"error":         "verification_cooldown",
+					"retryAfterSec": remain,
+					"message":       fmt.Sprintf("Verification code recently sent. Please wait %ds before requesting another.", remain),
+				})
+				return
+			}
+		}
+	}
+
+	code := randomDigits(6)
+	rec := emailChangeRecord{
+		Code:         code,
+		UserID:       actor.Sub,
+		CurrentEmail: actor.Email,
+		NewEmail:     newEmail,
+		Attempts:     0,
+		IssuedAt:     time.Now().UTC().Unix(),
+	}
+	recBytes, _ := json.Marshal(rec)
+	s.cacheSetLocked("email_change:code:"+actor.Sub, string(recBytes), emailVerificationTTL)
+	s.cacheSetLocked(cooldownKey, strconv.FormatInt(time.Now().UTC().Unix(), 10), emailVerificationCooldown)
+
+	displayName := defaultStr(actor.Name, actor.Email)
+	expiresMin := int(emailVerificationTTL.Minutes())
+	go func(cfg auth.SMTPConfig, recipient, name, c string, mins int) {
+		if _, err := auth.SendEmailChangeVerificationWithConfig(cfg, recipient, name, c, mins); err != nil {
+			log.Printf("[WARN] email change SMTP delivery failed for %s: %v", recipient, err)
+		}
+	}(smtpCfg, newEmail, displayName, code, expiresMin)
+
+	writeJSON(w, http.StatusOK, map[string]any{
+		"ok":           true,
+		"sent":         true,
+		"newEmail":     newEmail,
+		"expiresInSec": int(emailVerificationTTL.Seconds()),
+		"cooldownSec":  int(emailVerificationCooldown.Seconds()),
+		"message":      fmt.Sprintf("A 6-digit verification code has been sent to %s.", newEmail),
+	})
+}
+
+// POST /api/auth/email-change/verify — Confirms 6-digit code (constant-time, max 5 attempts) and updates user email.
+func (s *appServer) handleVerifyEmailChange(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		Code string `json:"code"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]any{"error": "invalid_json", "message": "Invalid JSON payload."})
+		return
+	}
+	code := strings.TrimSpace(body.Code)
+	if !sixDigitVerifyCodeRe.MatchString(code) {
+		writeJSON(w, http.StatusBadRequest, map[string]any{"error": "invalid_verification_code", "message": "Please enter the 6-digit verification code."})
+		return
+	}
+
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	actor, ok, _ := s.resolveConsoleActorLocked(r)
+	if !ok {
+		writeJSON(w, http.StatusUnauthorized, map[string]any{"error": "unauthorized", "message": "Please sign in first."})
+		return
+	}
+	if allowed, retrySec := s.checkEmailVerifyIPRateLimitLocked(r); !allowed {
+		writeJSON(w, http.StatusTooManyRequests, map[string]any{
+			"error":         "rate_limited",
+			"retryAfterSec": retrySec,
+			"message":       fmt.Sprintf("Too many verification attempts. Please wait %ds.", retrySec),
+		})
+		return
+	}
+
+	codeKey := "email_change:code:" + actor.Sub
+	rawRec, found := s.cacheGetLocked(codeKey)
+	if !found {
+		writeJSON(w, http.StatusUnauthorized, map[string]any{"error": "expired_verification_code", "message": "Email change code expired or not requested."})
+		return
+	}
+	var rec emailChangeRecord
+	if err := json.Unmarshal([]byte(rawRec), &rec); err != nil || rec.UserID != actor.Sub {
+		s.cacheDeleteLocked(codeKey)
+		writeJSON(w, http.StatusUnauthorized, map[string]any{"error": "expired_verification_code", "message": "Invalid or expired email change challenge."})
+		return
+	}
+
+	if subtle.ConstantTimeCompare([]byte(rec.Code), []byte(code)) != 1 {
+		rec.Attempts++
+		if rec.Attempts >= maxEmailVerificationAttempts {
+			s.cacheDeleteLocked(codeKey)
+			writeJSON(w, http.StatusTooManyRequests, map[string]any{
+				"error":   "too_many_attempts",
+				"message": "Too many incorrect attempts. Please request a new email change code.",
+			})
+			return
+		}
+		updatedBytes, _ := json.Marshal(rec)
+		s.cacheSetLocked(codeKey, string(updatedBytes), emailVerificationTTL)
+		remain := maxEmailVerificationAttempts - rec.Attempts
+		writeJSON(w, http.StatusUnauthorized, map[string]any{
+			"error":             "invalid_verification_code",
+			"attemptsRemaining": remain,
+			"message":           fmt.Sprintf("Incorrect 6-digit code (%d attempt(s) remaining).", remain),
+		})
+		return
+	}
+
+	// Re-verify uniqueness before mutating
+	for _, u := range s.users {
+		if u.ID != actor.Sub && strings.EqualFold(u.Email, rec.NewEmail) {
+			s.cacheDeleteLocked(codeKey)
+			writeJSON(w, http.StatusConflict, map[string]any{"error": "email_exists", "message": "This email address is already registered to another account."})
+			return
+		}
+	}
+	for _, pu := range s.platformUsers {
+		if pu.ID != actor.Sub && strings.EqualFold(pu.Email, rec.NewEmail) {
+			s.cacheDeleteLocked(codeKey)
+			writeJSON(w, http.StatusConflict, map[string]any{"error": "email_exists", "message": "This email address is already registered to another platform account."})
+			return
+		}
+	}
+
+	s.cacheDeleteLocked(codeKey)
+	prevEmail := actor.Email
+
+	for i := range s.users {
+		if s.users[i].ID == actor.Sub || strings.EqualFold(s.users[i].Email, prevEmail) {
+			s.users[i].Email = rec.NewEmail
+			s.users[i].EmailVerified = true
+			s.persistUserLocked(s.users[i])
+			break
+		}
+	}
+	for i := range s.platformUsers {
+		if s.platformUsers[i].ID == actor.Sub || strings.EqualFold(s.platformUsers[i].Email, prevEmail) {
+			s.platformUsers[i].Email = rec.NewEmail
+			s.persistPlatformUsersLocked()
+			break
+		}
+	}
+
+	cfg := s.cfgMgr.Get()
+	if actor.Role == "super_admin" && (actor.Sub == "usr_super_admin" || strings.EqualFold(cfg.AdminEmail, prevEmail)) {
+		cfg.AdminEmail = rec.NewEmail
+		_ = s.cfgMgr.Update(cfg)
+	}
+
+	// Update active sessions for this user
+	for tok, su := range s.sessions {
+		if su.Sub == actor.Sub || strings.EqualFold(su.Email, prevEmail) {
+			su.Email = rec.NewEmail
+			su.EmailVerified = true
+			s.sessions[tok] = su
+			s.persistSessionLocked(tok, su)
+		}
+	}
+
+	updatedUser := actor
+	updatedUser.Email = rec.NewEmail
+	updatedUser.EmailVerified = true
+
+	writeJSON(w, http.StatusOK, map[string]any{
+		"ok":       true,
+		"verified": true,
+		"email":    rec.NewEmail,
+		"user":     updatedUser,
+		"message":  fmt.Sprintf("Email updated and verified as %s.", rec.NewEmail),
 	})
 }

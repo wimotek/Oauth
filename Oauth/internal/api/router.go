@@ -352,11 +352,9 @@ func NewRouter(cfgMgr *config.Manager, keys *crypto.KeyManager, certSources ...s
 			s.repo = repo
 			var rdb *redis.Client
 			if cfg.Redis.Enabled && cfg.Redis.Addr != "" && !cfg.Redis.SimulatedDown {
-				rdb = redis.NewClient(&redis.Options{
-					Addr:     cfg.Redis.Addr,
-					Password: cfg.Redis.Password,
-					DB:       cfg.Redis.DB,
-				})
+				if cleanAddr, host, errMsg := validateRedisAddrValue(cfg.Redis.Addr); errMsg == "" {
+					rdb = buildRedisClient(cleanAddr, host, s.resolveRedisPasswordLocked(cfg.Redis), cfg.Redis.DB, cfg.Redis.TLSEnabled)
+				}
 			}
 			s.resilient = cache.NewResilientCache(rdb, repo.DB(), repo.Driver())
 			s.seedAndLoadDBLocked(context.Background())
@@ -417,6 +415,8 @@ func NewRouter(cfgMgr *config.Manager, keys *crypto.KeyManager, certSources ...s
 	mux.HandleFunc("POST /api/auth/register", s.handleRegister)
 	mux.HandleFunc("POST /api/auth/email-verification/send", s.handleSendEmailVerification)
 	mux.HandleFunc("POST /api/auth/email-verification/verify", s.handleVerifyEmail)
+	mux.HandleFunc("POST /api/auth/email-change/request", s.requireConsoleAuth(s.handleRequestEmailChange))
+	mux.HandleFunc("POST /api/auth/email-change/verify", s.requireConsoleAuth(s.handleVerifyEmailChange))
 	mux.HandleFunc("POST /api/auth/logout", s.handleAdminLogout)
 	mux.HandleFunc("GET /api/auth/social/pending", s.handleSocialPending)
 	mux.HandleFunc("POST /api/auth/social/bind", s.handleSocialBind)
@@ -449,6 +449,9 @@ func NewRouter(cfgMgr *config.Manager, keys *crypto.KeyManager, certSources ...s
 	mux.HandleFunc("GET /api/system/smtp", s.requireAdmin(s.handleGetSMTPConfig))
 	mux.HandleFunc("PUT /api/system/smtp", s.requireAdmin(s.handleUpdateSMTPConfig))
 	mux.HandleFunc("POST /api/system/smtp/test", s.requireAdmin(s.handleTestSMTPConfig))
+	mux.HandleFunc("GET /api/system/redis", s.requireAdmin(s.handleGetRedisConfig))
+	mux.HandleFunc("PUT /api/system/redis", s.requireAdmin(s.handleUpdateRedisConfig))
+	mux.HandleFunc("POST /api/system/redis/test", s.requireAdmin(s.handleTestAdminRedis))
 	mux.HandleFunc("POST /api/system/cache-sim", s.requireAdmin(s.handleCacheSim))
 	mux.HandleFunc("GET /api/system/backups", s.requireAdmin(s.handleListBackups))
 	mux.HandleFunc("PUT /api/system/backups/settings", s.requireAdmin(s.handleUpdateBackupSettings))
@@ -2744,6 +2747,7 @@ func (s *appServer) handleCacheSim(w http.ResponseWriter, r *http.Request) {
 
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	s.reconfigureLiveRedisLocked(cfg.Redis)
 	s.cacheSetLocked("probe:failover", "ok", 30*time.Second)
 	writeJSON(w, http.StatusOK, map[string]any{
 		"config":     s.buildConfigPayloadLocked(r),
@@ -3826,8 +3830,9 @@ func (s *appServer) handleGetPolicy(w http.ResponseWriter, _ *http.Request) {
 	s.mu.RLock()
 	policy := s.policy
 	policy.SessionTtlHours = s.globalSessionTtlHoursLocked()
+	_, _, smtpConfigured := s.resolveEffectiveSMTPConfigLocked()
 	s.mu.RUnlock()
-	writeJSON(w, http.StatusOK, map[string]any{"policy": policy})
+	writeJSON(w, http.StatusOK, map[string]any{"policy": policy, "smtpConfigured": smtpConfigured})
 }
 
 func (s *appServer) handleUpdatePolicy(w http.ResponseWriter, r *http.Request) {

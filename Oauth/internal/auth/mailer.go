@@ -191,6 +191,51 @@ func SendEmailOTPWithConfig(cfg SMTPConfig, toEmail, code, magicURL string, expi
 	return true, nil
 }
 
+// SendEmailChangeVerificationWithConfig sends a 6-digit verification code to confirm changing a user's email address.
+// Returns (false, nil) when cfg is not configured.
+func SendEmailChangeVerificationWithConfig(cfg SMTPConfig, newEmail, displayName, code string, expiresMinutes int) (bool, error) {
+	if !cfg.IsConfigured() {
+		return false, nil
+	}
+
+	recipient := sanitizeSMTPHeader(newEmail)
+	if recipient == "" || !strings.Contains(recipient, "@") {
+		return false, errors.New("invalid recipient email address")
+	}
+	fromHeader, fromAddr, err := buildFromHeader(cfg)
+	if err != nil {
+		return false, err
+	}
+	if expiresMinutes <= 0 {
+		expiresMinutes = 10
+	}
+	safeName := sanitizeSMTPHeader(displayName)
+	if safeName == "" {
+		safeName = recipient
+	}
+
+	subject := "Confirm your new email address / 请验证您的新邮箱地址"
+	body := fmt.Sprintf(
+		"Hello %s,\r\n\r\n"+
+			"We received a request to change your account email to %s.\r\n"+
+			"Your verification code is: %s\r\n"+
+			"This code expires in %d minutes.\r\n\r\n"+
+			"----------------------------------------\r\n"+
+			"您好 %s：\r\n\r\n"+
+			"您正在申请将账号邮箱修改为 %s。\r\n"+
+			"您的邮箱修改验证码为：%s（%d 分钟内有效）。\r\n\r\n"+
+			"If you did not request this change, please ignore this email.\r\n",
+		safeName, recipient, code, expiresMinutes,
+		safeName, recipient, code, expiresMinutes,
+	)
+
+	msg := buildPlainTextMIME(fromHeader, recipient, subject, body)
+	if err := sendSMTPMessage(cfg, fromAddr, recipient, []byte(msg)); err != nil {
+		return false, err
+	}
+	return true, nil
+}
+
 // SendTestEmail verifies the SMTP connection and delivers a diagnostic test email to toEmail.
 func SendTestEmail(cfg SMTPConfig, toEmail, issuerURL string) error {
 	if !cfg.IsConfigured() {

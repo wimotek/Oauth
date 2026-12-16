@@ -1007,9 +1007,10 @@ func (s *appServer) handleUpdateUser(w http.ResponseWriter, r *http.Request) {
 	}
 
 	prevEmail := s.users[idx].Email
+	emailChanged := false
 	if body.Email != nil {
 		norm := strings.ToLower(strings.TrimSpace(*body.Email))
-		if !strings.Contains(norm, "@") {
+		if !isValidEmailAddr(norm) {
 			writeJSON(w, http.StatusBadRequest, map[string]any{"error": "invalid_email", "message": "Invalid email address"})
 			return
 		}
@@ -1019,6 +1020,7 @@ func (s *appServer) handleUpdateUser(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 		}
+		emailChanged = !strings.EqualFold(prevEmail, norm)
 		s.users[idx].Email = norm
 	}
 	if body.DisplayName != nil && strings.TrimSpace(*body.DisplayName) != "" {
@@ -1026,6 +1028,8 @@ func (s *appServer) handleUpdateUser(w http.ResponseWriter, r *http.Request) {
 	}
 	if body.EmailVerified != nil {
 		s.users[idx].EmailVerified = *body.EmailVerified
+	} else if emailChanged && s.policy.RequireEmailVerification {
+		s.users[idx].EmailVerified = false
 	}
 	if body.Role != nil {
 		nextRole := "member"

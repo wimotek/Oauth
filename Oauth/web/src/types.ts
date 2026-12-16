@@ -246,6 +246,19 @@ export interface SmtpConfigDTO {
   updatedAt: string;
 }
 
+export interface RedisConfigDTO {
+  enabled: boolean;
+  addr: string;
+  db: number;
+  tlsEnabled: boolean;
+  hasPassword: boolean;
+  passwordMasked: string;
+  simulatedDown: boolean;
+  activeMode: CacheMode;
+  source: 'admin_console' | 'config';
+  updatedAt: string;
+}
+
 export interface WebhookSubscription {
   id: string;
   name: string;
