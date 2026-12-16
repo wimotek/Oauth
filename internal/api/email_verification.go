@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"log"
-	"net"
 	"net/http"
 	"net/url"
 	"regexp"
@@ -42,22 +41,6 @@ func isValidEmailAddr(raw string) bool {
 		return false
 	}
 	return validEmailAddrRe.MatchString(norm)
-}
-
-func extractClientIP(r *http.Request) string {
-	if xff := strings.TrimSpace(r.Header.Get("X-Forwarded-For")); xff != "" {
-		if idx := strings.Index(xff, ","); idx > 0 {
-			return strings.TrimSpace(xff[:idx])
-		}
-		return xff
-	}
-	if xri := strings.TrimSpace(r.Header.Get("X-Real-IP")); xri != "" {
-		return xri
-	}
-	if host, _, err := net.SplitHostPort(strings.TrimSpace(r.RemoteAddr)); err == nil && host != "" {
-		return host
-	}
-	return defaultStr(strings.TrimSpace(r.RemoteAddr), "unknown")
 }
 
 func (s *appServer) checkEmailVerifyIPRateLimitLocked(r *http.Request) (bool, int) {
@@ -802,7 +785,7 @@ func (s *appServer) handleVerifyEmailChange(w http.ResponseWriter, r *http.Reque
 	for i := range s.platformUsers {
 		if s.platformUsers[i].ID == actor.Sub || strings.EqualFold(s.platformUsers[i].Email, prevEmail) {
 			s.platformUsers[i].Email = rec.NewEmail
-			s.persistPlatformUsersLocked()
+			_ = s.persistPlatformUserLocked(s.platformUsers[i])
 			break
 		}
 	}
