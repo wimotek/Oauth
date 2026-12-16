@@ -20,6 +20,7 @@ import {
 } from '../lib/sessionTtl';
 import { TotpEnrollModal, type TotpEnrollDraft } from './QrCodeSvg';
 import { AdminApiTokensSection } from './AdminApiTokensSection';
+import { SmtpConfigSection } from './SmtpConfigSection';
 
 interface SecurityPolicyViewProps {
   locale: Locale;
@@ -27,6 +28,7 @@ interface SecurityPolicyViewProps {
   sessionToken: string;
   issuerUrl?: string;
   onSavePolicy: (next: AuthPolicyConfig) => Promise<void>;
+  onSmtpStatusChange?: (configured: boolean) => void;
 }
 
 export function SecurityPolicyView({
@@ -35,6 +37,7 @@ export function SecurityPolicyView({
   sessionToken,
   issuerUrl,
   onSavePolicy,
+  onSmtpStatusChange,
 }: SecurityPolicyViewProps) {
   const t = TRANSLATIONS[locale];
   const [draft, setDraft] = useState<AuthPolicyConfig>(policy);
@@ -199,6 +202,14 @@ export function SecurityPolicyView({
     desc: string;
   }[] = [
     {
+      key: 'requireEmailVerification',
+      phase: 'Phase 1 Core',
+      title: isZh ? '强制用户邮箱认证 (Email Verification)' : 'Require User Email Verification',
+      desc: isZh
+        ? '默认开启。未完成邮箱验证的终端用户将被阻止登录或授权接入业务网站，需通过 6 位验证码或一次性认证链接完成验证（可在下方直接配置 SMTP 邮件服务器）。'
+        : 'Enabled by default. Unverified end-users must verify their email via a 6-digit code or single-use link before signing in or authorizing OAuth apps (configure SMTP below).',
+    },
+    {
       key: 'enablePasswordArgon2id',
       phase: 'Phase 1 Core',
       title: 'Email + Password (Argon2id Strong Hash)',
@@ -263,7 +274,10 @@ export function SecurityPolicyView({
           </div>
 
           {toggleItems.map((item) => {
-            const checked = Boolean(draft[item.key]);
+            const checked =
+              item.key === 'requireEmailVerification'
+                ? draft.requireEmailVerification !== false
+                : Boolean(draft[item.key]);
             return (
               <div key={item.key} className="px-6 py-4 flex items-center justify-between gap-4">
                 <div className="min-w-0">
@@ -471,6 +485,13 @@ export function SecurityPolicyView({
           </div>
         </section>
       </form>
+
+      {/* SMTP Mail Server Configuration (Email Verification & Email OTP Delivery) */}
+      <SmtpConfigSection
+        locale={locale}
+        sessionToken={sessionToken}
+        onSmtpStatusChange={onSmtpStatusChange}
+      />
 
       {/* Interactive TOTP 2FA Enrollment (Modal QR Flow) */}
       <section className="bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 rounded-xl p-6 space-y-4">

@@ -189,10 +189,19 @@ func (s *appServer) loadStateFromDBLocked(ctx context.Context) {
 	if rawPolicy, ok, err := s.repo.GetSetting(ctx, "auth_policy"); err == nil && ok && rawPolicy != "" {
 		var p authPolicyConfig
 		if json.Unmarshal([]byte(rawPolicy), &p) == nil {
+			var rawMap map[string]any
+			if json.Unmarshal([]byte(rawPolicy), &rawMap) == nil {
+				if _, exists := rawMap["requireEmailVerification"]; !exists {
+					p.RequireEmailVerification = true
+				}
+			}
 			p.SessionTtlHours = sanitizeGlobalSessionTtlHours(p.SessionTtlHours)
 			s.policy = p
 		}
 	}
+
+	// 1b. Admin SMTP Server Configuration
+	s.loadSmtpConfigFromDBLocked(ctx)
 
 	// 2. OAuth Applications
 	if appRecs, err := s.repo.ListApplications(ctx); err == nil {
@@ -998,9 +1007,10 @@ func (s *appServer) handleUpdateUser(w http.ResponseWriter, r *http.Request) {
 	}
 
 	prevEmail := s.users[idx].Email
+	emailChanged := false
 	if body.Email != nil {
 		norm := strings.ToLower(strings.TrimSpace(*body.Email))
-		if !strings.Contains(norm, "@") {
+		if !isValidEmailAddr(norm) {
 			writeJSON(w, http.StatusBadRequest, map[string]any{"error": "invalid_email", "message": "Invalid email address"})
 			return
 		}
@@ -1010,6 +1020,7 @@ func (s *appServer) handleUpdateUser(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 		}
+		emailChanged = !strings.EqualFold(prevEmail, norm)
 		s.users[idx].Email = norm
 	}
 	if body.DisplayName != nil && strings.TrimSpace(*body.DisplayName) != "" {
@@ -1017,6 +1028,8 @@ func (s *appServer) handleUpdateUser(w http.ResponseWriter, r *http.Request) {
 	}
 	if body.EmailVerified != nil {
 		s.users[idx].EmailVerified = *body.EmailVerified
+	} else if emailChanged && s.policy.RequireEmailVerification {
+		s.users[idx].EmailVerified = false
 	}
 	if body.Role != nil {
 		nextRole := "member"

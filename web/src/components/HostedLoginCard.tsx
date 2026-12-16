@@ -1,4 +1,4 @@
-import React, { useId, useMemo, useRef, useState } from 'react';
+import React, { useEffect, useId, useMemo, useRef, useState } from 'react';
 import {
   ChevronDown,
   ChevronUp,
@@ -12,6 +12,9 @@ import {
   Loader2,
   Eye,
   EyeOff,
+  UserPlus,
+  ArrowLeft,
+  RefreshCw,
 } from 'lucide-react';
 import type { AuthPolicyConfig, Locale, LoginThemeConfig, OidcFlowTrace, SocialConnector } from '../types';
 import { TRANSLATIONS, partitionConnectors } from '../lib/i18n';
@@ -23,17 +26,40 @@ import {
 } from '../lib/loginTheme';
 import { type AuthModeTab, resolveActiveAuthMode } from '../lib/authPolicy';
 import { type PasswordValidationField, validatePasswordSignInInput } from '../lib/consolePreload';
+import {
+  DEFAULT_EMAIL_VERIFICATION_COOLDOWN_SEC,
+  isValidEmailAddress,
+  isValidVerificationCodeFormat,
+} from '../lib/emailVerification';
 import { authenticateBrowserPasskey } from '../lib/webauthn';
 import { BrandMark, ProviderIcon } from './ProviderIcons';
+
+export interface EmailVerificationChallengeState {
+  email: string;
+  expiresInSec?: number;
+  cooldownSec?: number;
+  retryAfterSec?: number;
+  message?: string;
+}
 
 interface HostedLoginCardProps {
   locale: Locale;
   connectors: SocialConnector[];
   authPolicy?: AuthPolicyConfig;
+  smtpConfigured?: boolean;
   theme?: LoginThemeConfig;
   clientId?: string;
   rtl?: boolean;
   compact?: boolean;
+  pendingEmailVerification?: EmailVerificationChallengeState | null;
+  onClearPendingEmailVerification?: () => void;
+  onEmailVerified?: (result: {
+    email: string;
+    user?: any;
+    sessionToken?: string;
+    trace?: OidcFlowTrace;
+    requiresSignIn?: boolean;
+  }) => void;
   onPasswordSignIn?: (email: string, password: string) => Promise<void>;
   onSocialSignIn: (provider: string) => Promise<void>;
   onAuthCompleted?: (result: { user: any; sessionToken: string; trace: OidcFlowTrace }) => void;
@@ -47,10 +73,14 @@ export function HostedLoginCard({
   locale,
   connectors,
   authPolicy,
+  smtpConfigured,
   theme,
   clientId = 'wimotek_erp_portal',
   rtl = false,
   compact = false,
+  pendingEmailVerification = null,
+  onClearPendingEmailVerification,
+  onEmailVerified,
   onPasswordSignIn,
   onSocialSignIn,
   onAuthCompleted,
@@ -68,15 +98,45 @@ export function HostedLoginCard({
   const fontClass = getFontFamilyClass(resolvedTheme.fontFamily);
 
   const [mode, setMode] = useState<AuthModeTab>('password');
+  const [passwordSubMode, setPasswordSubMode] = useState<'signin' | 'register'>('signin');
   const [email, setEmail] = useState('');
+  const [displayName, setDisplayName] = useState('');
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [expanded, setExpanded] = useState(false);
   const [localError, setLocalError] = useState<string | null>(null);
+  const [localInfo, setLocalInfo] = useState<string | null>(null);
   const [fieldError, setFieldError] = useState<PasswordValidationField | null>(null);
   const [working, setWorking] = useState(false);
   const emailInputRef = useRef<HTMLInputElement | null>(null);
   const passwordInputRef = useRef<HTMLInputElement | null>(null);
+
+  // Email Verification state (inline step for unverified accounts & newly registered users)
+  const [localVerifyChallenge, setLocalVerifyChallenge] = useState<EmailVerificationChallengeState | null>(null);
+  const [verifyCodeInput, setVerifyCodeInput] = useState('');
+  const [resendCooldownSec, setResendCooldownSec] = useState(0);
+  const activeVerifyChallenge = localVerifyChallenge || pendingEmailVerification;
+
+  useEffect(() => {
+    if (pendingEmailVerification?.email) {
+      setEmail(pendingEmailVerification.email);
+      setVerifyCodeInput('');
+      setLocalError(null);
+      setResendCooldownSec(
+        typeof pendingEmailVerification.retryAfterSec === 'number' && pendingEmailVerification.retryAfterSec > 0
+          ? pendingEmailVerification.retryAfterSec
+          : pendingEmailVerification.cooldownSec || DEFAULT_EMAIL_VERIFICATION_COOLDOWN_SEC
+      );
+    }
+  }, [pendingEmailVerification]);
+
+  useEffect(() => {
+    if (resendCooldownSec <= 0) return;
+    const timer = window.setInterval(() => {
+      setResendCooldownSec((prev) => (prev <= 1 ? 0 : prev - 1));
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, [resendCooldownSec]);
 
   // Email OTP state
   const [otpSent, setOtpSent] = useState(false);
@@ -93,6 +153,7 @@ export function HostedLoginCard({
   const [captchaVerified, setCaptchaVerified] = useState(true);
 
   const policy: AuthPolicyConfig = authPolicy || {
+    requireEmailVerification: true,
     enablePasswordArgon2id: true,
     enableEmailOtpMagicLink: true,
     enableTotp2fa: true,
@@ -194,14 +255,24 @@ ${resolvedTheme.customCss || ''}
 
   function clearErrors() {
     if (localError) setLocalError(null);
+    if (localInfo) setLocalInfo(null);
     if (fieldError) setFieldError(null);
     if (errorMessage) onClearExternalError?.();
+  }
+
+  function exitEmailVerification() {
+    setLocalVerifyChallenge(null);
+    setVerifyCodeInput('');
+    setLocalError(null);
+    setLocalInfo(null);
+    onClearPendingEmailVerification?.();
   }
 
   async function handleSubmitPassword(e: React.FormEvent) {
     e.preventDefault();
     if (isAuthenticating) return;
     setLocalError(null);
+    setLocalInfo(null);
     setFieldError(null);
     onClearExternalError?.();
 
@@ -223,8 +294,161 @@ ${resolvedTheme.customCss || ''}
       return;
     }
 
+    if (passwordSubMode === 'register') {
+      if (!isValidEmailAddress(email)) {
+        setLocalError(isZh ? '请输入有效的邮箱地址。' : 'Please enter a valid email address.');
+        setFieldError('email');
+        emailInputRef.current?.focus();
+        return;
+      }
+      if (password.length < 8) {
+        setLocalError(isZh ? '密码长度至少需要 8 位。' : 'Password must be at least 8 characters.');
+        setFieldError('password');
+        passwordInputRef.current?.focus();
+        return;
+      }
+      setWorking(true);
+      try {
+        const res = await fetch('/api/auth/register', {
+          method: 'POST',
+          credentials: 'include',
+          headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'XMLHttpRequest' },
+          body: JSON.stringify({
+            email: email.trim(),
+            password,
+            displayName: displayName.trim(),
+          }),
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) {
+          throw new Error(data.message || (isZh ? '注册账号失败。' : 'Registration failed.'));
+        }
+        if (data.requiresEmailVerification) {
+          setLocalVerifyChallenge({
+            email: data.email || email.trim(),
+            expiresInSec: data.expiresInSec,
+            cooldownSec: data.cooldownSec,
+            message: data.message,
+          });
+          setVerifyCodeInput('');
+          setResendCooldownSec(data.cooldownSec || DEFAULT_EMAIL_VERIFICATION_COOLDOWN_SEC);
+          setPasswordSubMode('signin');
+          return;
+        }
+        if (data.user && data.sessionToken) {
+          onEmailVerified?.({
+            email: data.user.email,
+            user: data.user,
+            sessionToken: data.sessionToken,
+          });
+          setLocalInfo(
+            isZh
+              ? `账号 ${data.user.email} 注册成功，现在可继续登录接入网站。`
+              : `Account ${data.user.email} created successfully.`
+          );
+          setPasswordSubMode('signin');
+        }
+      } catch (err) {
+        setLocalError(err instanceof Error ? err.message : isZh ? '注册失败' : 'Registration failed');
+      } finally {
+        setWorking(false);
+      }
+      return;
+    }
+
     if (onPasswordSignIn) {
       await onPasswordSignIn(email.trim(), password);
+    }
+  }
+
+  async function handleResendVerificationEmail() {
+    if (!activeVerifyChallenge || resendCooldownSec > 0 || working) return;
+    setLocalError(null);
+    setLocalInfo(null);
+    setWorking(true);
+    try {
+      const res = await fetch('/api/auth/email-verification/send', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'XMLHttpRequest' },
+        body: JSON.stringify({ email: activeVerifyChallenge.email }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        if (typeof data.retryAfterSec === 'number' && data.retryAfterSec > 0) {
+          setResendCooldownSec(data.retryAfterSec);
+        }
+        throw new Error(data.message || (isZh ? '重发认证邮件失败。' : 'Failed to resend verification email.'));
+      }
+      setLocalVerifyChallenge({
+        email: activeVerifyChallenge.email,
+        expiresInSec: data.expiresInSec,
+        cooldownSec: data.cooldownSec,
+        message: data.message,
+      });
+      setResendCooldownSec(data.cooldownSec || DEFAULT_EMAIL_VERIFICATION_COOLDOWN_SEC);
+      setLocalInfo(
+        isZh
+          ? '新的 6 位邮箱认证码已发送，请查收您的收件箱（10 分钟内有效）。'
+          : 'A fresh 6-digit verification code has been sent to your inbox (valid for 10 minutes).'
+      );
+    } catch (err) {
+      setLocalError(err instanceof Error ? err.message : isZh ? '重发失败' : 'Resend failed');
+    } finally {
+      setWorking(false);
+    }
+  }
+
+  async function handleVerifyEmailSubmit(e: React.FormEvent) {
+    e.preventDefault();
+    if (!activeVerifyChallenge || working) return;
+    setLocalError(null);
+    setLocalInfo(null);
+    const trimmedCode = verifyCodeInput.trim();
+    if (!isValidVerificationCodeFormat(trimmedCode)) {
+      setLocalError(isZh ? '请输入邮件中的 6 位数字验证码。' : 'Please enter the 6-digit numeric verification code.');
+      return;
+    }
+    setWorking(true);
+    try {
+      const res = await fetch('/api/auth/email-verification/verify', {
+        method: 'POST',
+        credentials: 'include',
+        headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'XMLHttpRequest' },
+        body: JSON.stringify({
+          email: activeVerifyChallenge.email,
+          code: trimmedCode,
+          clientId,
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        throw new Error(data.message || (isZh ? '邮箱验证码无效或已过期。' : 'Invalid or expired verification code.'));
+      }
+      setLocalVerifyChallenge(null);
+      setVerifyCodeInput('');
+      onClearPendingEmailVerification?.();
+      if (data.requiresSignIn) {
+        setLocalInfo(
+          isZh
+            ? '邮箱认证已完成，请使用密码登录控制台。'
+            : data.message || 'Email verified successfully. Please sign in with your password.'
+        );
+        onEmailVerified?.({ email: data.email || activeVerifyChallenge.email, requiresSignIn: true });
+        return;
+      }
+      onEmailVerified?.({
+        email: data.email || activeVerifyChallenge.email,
+        user: data.user,
+        sessionToken: data.sessionToken,
+        trace: data.trace,
+      });
+      if (data.user && data.sessionToken && data.trace) {
+        onAuthCompleted?.(data);
+      }
+    } catch (err) {
+      setLocalError(err instanceof Error ? err.message : isZh ? '邮箱认证失败' : 'Email verification failed');
+    } finally {
+      setWorking(false);
     }
   }
 
@@ -302,7 +526,25 @@ ${resolvedTheme.customCss || ''}
         }),
       });
       const data = await authRes.json().catch(() => ({}));
-      if (!authRes.ok) throw new Error(data.message || 'Passkey sign-in failed');
+      if (!authRes.ok) {
+        if (authRes.status === 403 && data.error === 'email_verification_required' && data.email) {
+          setLocalVerifyChallenge({
+            email: data.email,
+            expiresInSec: data.expiresInSec,
+            cooldownSec: data.cooldownSec,
+            retryAfterSec: data.retryAfterSec,
+            message: data.message,
+          });
+          setVerifyCodeInput('');
+          setResendCooldownSec(
+            typeof data.retryAfterSec === 'number' && data.retryAfterSec > 0
+              ? data.retryAfterSec
+              : data.cooldownSec || DEFAULT_EMAIL_VERIFICATION_COOLDOWN_SEC
+          );
+          return;
+        }
+        throw new Error(data.message || 'Passkey sign-in failed');
+      }
       onAuthCompleted?.(data);
     } catch (err) {
       setLocalError(err instanceof Error ? err.message : 'Passkey authentication failed');
@@ -452,44 +694,176 @@ ${resolvedTheme.customCss || ''}
         </p>
       </div>
 
-      {/* Multi-Auth Mode Switcher */}
-      {availableTabs.length > 1 && (
-        <div
-          role="tablist"
-          aria-label="Authentication methods"
-          className={`mt-4 grid grid-cols-2 sm:grid-cols-4 gap-1 p-1 ${radius.control} ${
-            isDarkSurface ? 'bg-slate-800/80' : 'bg-slate-100 dark:bg-slate-800/80'
-          }`}
-        >
-          {availableTabs.map((tab) => (
+      {/* Inline Email Verification Step */}
+      {activeVerifyChallenge ? (
+        <div className="mt-4 space-y-3.5">
+          <div className="flex items-center justify-between gap-2">
             <button
-              key={tab.id}
               type="button"
-              role="tab"
-              aria-selected={activeMode === tab.id}
-              onClick={() => {
-                setMode(tab.id);
-                setLocalError(null);
-              }}
-              className={`px-2 py-1.5 text-[11px] font-medium ${radius.control} transition-colors truncate ${
-                activeMode === tab.id
-                  ? isDarkSurface
-                    ? 'bg-slate-900 text-white shadow-xs'
-                    : 'bg-white dark:bg-[#111827] text-slate-900 dark:text-white shadow-xs'
-                  : isDarkSurface
-                    ? 'text-slate-400 hover:text-white'
-                    : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+              onClick={exitEmailVerification}
+              className={`inline-flex items-center gap-1 text-xs font-medium ${mutedTextClass} hover:text-slate-900 dark:hover:text-white transition-colors`}
+            >
+              <ArrowLeft className="w-3.5 h-3.5" />
+              <span>{isZh ? '返回登录' : 'Back to Sign In'}</span>
+            </button>
+            <span className="inline-flex items-center gap-1 text-[11px] font-medium text-indigo-600 dark:text-indigo-400">
+              <Mail className="w-3.5 h-3.5" />
+              <span>{isZh ? '邮箱认证' : 'Email Verification'}</span>
+            </span>
+          </div>
+
+          <div
+            className={`p-3.5 ${radius.control} border text-xs space-y-1.5 ${
+              isDarkSurface
+                ? 'bg-slate-900/70 border-slate-800 text-slate-300'
+                : 'bg-slate-50 dark:bg-[#0B0F19] border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-300'
+            }`}
+          >
+            <div className="font-semibold text-slate-900 dark:text-white">
+              {isZh ? '请先完成邮箱认证后继续' : 'Verify your email to continue'}
+            </div>
+            <p className={`${mutedTextClass} leading-relaxed`}>
+              {isZh ? (
+                <>
+                  我们已向 <span className="font-mono font-medium text-slate-900 dark:text-white">{activeVerifyChallenge.email}</span> 发送 6 位数字验证码与一次性认证链接（10 分钟内有效）。请检查收件箱或垃圾邮件箱。
+                </>
+              ) : (
+                <>
+                  We sent a 6-digit code and one-time verification link to{' '}
+                  <span className="font-mono font-medium text-slate-900 dark:text-white">{activeVerifyChallenge.email}</span>{' '}
+                  (valid for 10 minutes). Check your inbox or spam folder.
+                </>
+              )}
+            </p>
+          </div>
+
+          <form onSubmit={handleVerifyEmailSubmit} className="space-y-3">
+            <div>
+              <label
+                htmlFor={`verify-email-code-${scopeUid}`}
+                className={`block text-xs font-medium ${labelTextClass} mb-1`}
+              >
+                {isZh ? '6 位邮箱认证码' : '6-Digit Verification Code'}
+              </label>
+              <input
+                id={`verify-email-code-${scopeUid}`}
+                type="text"
+                inputMode="numeric"
+                autoComplete="one-time-code"
+                maxLength={6}
+                value={verifyCodeInput}
+                disabled={working}
+                onChange={(e) => {
+                  setVerifyCodeInput(e.target.value.replace(/\D/g, '').slice(0, 6));
+                  clearErrors();
+                }}
+                placeholder="000000"
+                className={`${inputClass} font-mono text-center text-base tracking-[0.35em] tabular-nums focus:outline-none focus:border-indigo-500 dark:focus:border-indigo-400 focus:ring-2 focus:ring-indigo-500/20`}
+              />
+            </div>
+
+            <button
+              type="submit"
+              disabled={working || verifyCodeInput.trim().length !== 6}
+              className={`wm-primary-btn w-full min-h-[42px] px-4 py-2 ${radius.control} text-sm font-medium flex items-center justify-center gap-2 transition-all disabled:opacity-60`}
+            >
+              {working ? <Loader2 className="w-4 h-4 shrink-0 animate-spin" /> : <CheckCircle2 className="w-4 h-4 shrink-0" />}
+              <span>
+                {working
+                  ? isZh
+                    ? '正在校验邮箱认证码...'
+                    : 'Verifying email...'
+                  : isZh
+                    ? '验证邮箱并继续'
+                    : 'Verify Email & Continue'}
+              </span>
+            </button>
+          </form>
+
+          <div className="flex items-center justify-between gap-2 text-xs pt-1">
+            <span className={mutedTextClass}>
+              {isZh ? '没有收到认证邮件？' : "Didn't receive the email?"}
+            </span>
+            <button
+              type="button"
+              disabled={resendCooldownSec > 0 || working}
+              onClick={() => void handleResendVerificationEmail()}
+              className="inline-flex items-center gap-1 font-medium wm-accent-text hover:opacity-80 disabled:opacity-50 disabled:cursor-not-allowed tabular-nums"
+            >
+              <RefreshCw className="w-3 h-3" />
+              <span>
+                {resendCooldownSec > 0
+                  ? isZh
+                    ? `${resendCooldownSec}s 后可重发`
+                    : `Resend in ${resendCooldownSec}s`
+                  : isZh
+                    ? '重新发送认证邮件'
+                    : 'Resend Verification'}
+              </span>
+            </button>
+          </div>
+        </div>
+      ) : (
+        <>
+          {/* Multi-Auth Mode Switcher */}
+          {availableTabs.length > 1 && (
+            <div
+              role="tablist"
+              aria-label="Authentication methods"
+              className={`mt-4 grid grid-cols-2 sm:grid-cols-4 gap-1 p-1 ${radius.control} ${
+                isDarkSurface ? 'bg-slate-800/80' : 'bg-slate-100 dark:bg-slate-800/80'
               }`}
             >
-              {tab.label}
-            </button>
-          ))}
-        </div>
-      )}
+              {availableTabs.map((tab) => (
+                <button
+                  key={tab.id}
+                  type="button"
+                  role="tab"
+                  aria-selected={activeMode === tab.id}
+                  onClick={() => {
+                    setMode(tab.id);
+                    setLocalError(null);
+                    setLocalInfo(null);
+                  }}
+                  className={`px-2 py-1.5 text-[11px] font-medium ${radius.control} transition-colors truncate ${
+                    activeMode === tab.id
+                      ? isDarkSurface
+                        ? 'bg-slate-900 text-white shadow-xs'
+                        : 'bg-white dark:bg-[#111827] text-slate-900 dark:text-white shadow-xs'
+                      : isDarkSurface
+                        ? 'text-slate-400 hover:text-white'
+                        : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+                  }`}
+                >
+                  {tab.label}
+                </button>
+              ))}
+            </div>
+          )}
 
-      {/* Mode 1: Argon2id Email + Password */}
-      {activeMode === 'password' && policy.enablePasswordArgon2id && (
-        <form onSubmit={handleSubmitPassword} noValidate className="mt-4 space-y-3">
+          {/* Mode 1: Argon2id Email + Password (Sign In / Register) */}
+          {activeMode === 'password' && policy.enablePasswordArgon2id && (
+            <form onSubmit={handleSubmitPassword} noValidate className="mt-4 space-y-3">
+              {passwordSubMode === 'register' && (
+                <div>
+                  <label htmlFor={`hosted-register-name-${scopeUid}`} className={`block text-xs font-medium ${labelTextClass} mb-1 i18n-safe`}>
+                    {isZh ? '显示名称（可选）' : 'Display Name (Optional)'}
+                  </label>
+                  <input
+                    id={`hosted-register-name-${scopeUid}`}
+                    type="text"
+                    value={displayName}
+                    disabled={isAuthenticating}
+                    onChange={(e) => {
+                      setDisplayName(e.target.value);
+                      clearErrors();
+                    }}
+                    placeholder={isZh ? '例如：张明' : 'e.g. Alex Chen'}
+                    autoComplete="name"
+                    className={`${inputClass} focus:outline-none focus:border-indigo-500 dark:focus:border-indigo-400 focus:ring-2 focus:ring-indigo-500/20 transition-colors`}
+                  />
+                </div>
+              )}
           <div>
             <label htmlFor={`hosted-login-email-${scopeUid}`} className={`block text-xs font-medium ${labelTextClass} mb-1 i18n-safe`}>
               {t.emailLabel}
@@ -560,6 +934,25 @@ ${resolvedTheme.customCss || ''}
             </div>
           </div>
 
+          {passwordSubMode === 'register' && policy.requireEmailVerification !== false && (
+            smtpConfigured === false ? (
+              <div className="p-2.5 rounded-lg bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-900/60 flex items-start gap-2 text-[11px] text-amber-800 dark:text-amber-300 leading-relaxed">
+                <AlertCircle className="w-3.5 h-3.5 shrink-0 mt-0.5" />
+                <span>
+                  {isZh
+                    ? '当前尚未配置 SMTP 邮件服务器，无法发送注册邮箱验证码。请管理员前往后台「安全策略 → SMTP 邮件服务器」完成配置后再开放注册。'
+                    : 'SMTP mail server is not configured yet. An administrator must configure SMTP in Security Policy before new users can register.'}
+                </span>
+              </div>
+            ) : (
+              <p className={`text-[11px] leading-relaxed ${mutedTextClass}`}>
+                {isZh
+                  ? '注册后将向该邮箱发送 6 位认证码与验证链接，需完成邮箱认证后方可登录。'
+                  : 'A 6-digit verification code and confirmation link will be sent to verify your email before sign-in.'}
+              </p>
+            )
+          )}
+
           {policy.captchaProvider !== 'none' && (
             <label
               className={`flex items-center justify-between gap-3 px-3 py-2 ${radius.control} border text-xs cursor-pointer transition-colors ${
@@ -605,11 +998,57 @@ ${resolvedTheme.customCss || ''}
           >
             {isPasswordBusy ? (
               <Loader2 className="w-4 h-4 shrink-0 animate-spin" />
+            ) : passwordSubMode === 'register' ? (
+              <UserPlus className="w-4 h-4 shrink-0" />
             ) : (
               <KeyRound className="w-4 h-4 shrink-0" />
             )}
-            <span className="i18n-safe">{isPasswordBusy ? passwordBusyLabel : t.signInButton}</span>
+            <span className="i18n-safe">
+              {isPasswordBusy
+                ? passwordSubMode === 'register'
+                  ? isZh
+                    ? '正在创建账号...'
+                    : 'Creating account...'
+                  : passwordBusyLabel
+                : passwordSubMode === 'register'
+                  ? policy.requireEmailVerification !== false
+                    ? isZh
+                      ? '注册并发送邮箱认证'
+                      : 'Register & Verify Email'
+                    : isZh
+                      ? '注册账号'
+                      : 'Create Account'
+                  : t.signInButton}
+            </span>
           </button>
+
+          <div className="flex items-center justify-between gap-2 pt-1 text-xs">
+            <span className={mutedTextClass}>
+              {passwordSubMode === 'register'
+                ? isZh
+                  ? '已有账号？'
+                  : 'Already have an account?'
+                : isZh
+                  ? '还没有账号？'
+                  : 'Need an account?'}
+            </span>
+            <button
+              type="button"
+              onClick={() => {
+                setPasswordSubMode((prev) => (prev === 'signin' ? 'register' : 'signin'));
+                clearErrors();
+              }}
+              className="font-medium wm-accent-text hover:opacity-80 transition-opacity"
+            >
+              {passwordSubMode === 'register'
+                ? isZh
+                  ? '返回登录'
+                  : 'Sign In'
+                : isZh
+                  ? '注册新用户'
+                  : 'Create Account'}
+            </button>
+          </div>
         </form>
       )}
 
@@ -790,6 +1229,19 @@ ${resolvedTheme.customCss || ''}
         </div>
       )}
 
+        </>
+      )}
+
+      {localInfo && !localError && !errorMessage && (
+        <div
+          role="status"
+          className={`mt-3 flex items-start gap-2 text-xs text-emerald-700 dark:text-emerald-300 bg-emerald-50 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-900/60 ${radius.control} px-3 py-2 leading-relaxed`}
+        >
+          <CheckCircle2 className="w-4 h-4 shrink-0 mt-0.5" />
+          <span className="i18n-safe">{localInfo}</span>
+        </div>
+      )}
+
       {(localError || errorMessage) && (
         <div
           role="alert"
@@ -801,7 +1253,7 @@ ${resolvedTheme.customCss || ''}
       )}
 
       {/* Notice when all first-party auth methods and social connectors are disabled */}
-      {activeMode === null && enabledCount === 0 && (
+      {!activeVerifyChallenge && activeMode === null && enabledCount === 0 && (
         <div
           className={`mt-4 p-3.5 ${radius.control} border border-amber-200 dark:border-amber-900/60 bg-amber-50 dark:bg-amber-950/30 text-xs text-amber-800 dark:text-amber-300 text-center leading-relaxed`}
         >
@@ -816,7 +1268,7 @@ ${resolvedTheme.customCss || ''}
       )}
 
       {/* Divider (only when both first-party auth and social connectors are active) */}
-      {activeMode !== null && enabledCount > 0 && (
+      {!activeVerifyChallenge && activeMode !== null && enabledCount > 0 && (
         <div className="relative my-5">
           <div className="absolute inset-0 flex items-center" aria-hidden="true">
             <div className={`w-full border-t ${isDarkSurface ? 'border-slate-800' : 'border-slate-200 dark:border-slate-800'}`} />
@@ -830,7 +1282,7 @@ ${resolvedTheme.customCss || ''}
       )}
 
       {/* Adaptive Social Connectors Zone */}
-      {enabledCount === 0 ? (
+      {activeVerifyChallenge ? null : enabledCount === 0 ? (
         activeMode !== null && !resolvedTheme.oauthIdpOnly ? (
           <p className={`text-xs text-center ${mutedTextClass} mt-4 py-2 i18n-safe leading-relaxed`}>
             {t.noConnectorsEnabled}

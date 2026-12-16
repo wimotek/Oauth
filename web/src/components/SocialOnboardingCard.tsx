@@ -6,10 +6,15 @@ import {
   KeyRound,
   Link2,
   Mail,
+  RefreshCw,
   ShieldCheck,
   UserPlus,
 } from 'lucide-react';
 import type { AuthUser, Locale, SocialProviderId } from '../types';
+import {
+  DEFAULT_EMAIL_VERIFICATION_COOLDOWN_SEC,
+  isValidVerificationCodeFormat,
+} from '../lib/emailVerification';
 import { ProviderIcon } from './ProviderIcons';
 
 export interface PendingSocialProfile {
@@ -24,6 +29,7 @@ export interface PendingSocialProfile {
 interface SocialOnboardingCardProps {
   locale: Locale;
   pendingToken: string;
+  smtpConfigured?: boolean;
   onCancel: () => void;
   onCompleted: (result: {
     action: 'bound_existing_account' | 'registered_new_account';
@@ -36,6 +42,7 @@ interface SocialOnboardingCardProps {
 export function SocialOnboardingCard({
   locale,
   pendingToken,
+  smtpConfigured,
   onCancel,
   onCompleted,
 }: SocialOnboardingCardProps) {
@@ -55,6 +62,20 @@ export function SocialOnboardingCard({
 
   const [submitting, setSubmitting] = useState(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
+  const [pendingVerify, setPendingVerify] = useState<{
+    email: string;
+    redirectTo?: string;
+  } | null>(null);
+  const [verifyCode, setVerifyCode] = useState('');
+  const [resendCooldownSec, setResendCooldownSec] = useState(0);
+
+  useEffect(() => {
+    if (resendCooldownSec <= 0) return;
+    const timer = window.setInterval(() => {
+      setResendCooldownSec((prev) => (prev <= 1 ? 0 : prev - 1));
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, [resendCooldownSec]);
 
   useEffect(() => {
     let active = true;
@@ -174,6 +195,15 @@ export function SocialOnboardingCard({
         }
         throw new Error(data.message || (isZh ? '创建账号失败。' : 'Failed to create account.'));
       }
+      if (data.requiresEmailVerification) {
+        setPendingVerify({
+          email: data.email || regEmail.trim(),
+          redirectTo: data.redirectTo,
+        });
+        setVerifyCode('');
+        setResendCooldownSec(data.cooldownSec || DEFAULT_EMAIL_VERIFICATION_COOLDOWN_SEC);
+        return;
+      }
       await onCompleted({
         action: 'registered_new_account',
         user: data.user,
@@ -182,6 +212,67 @@ export function SocialOnboardingCard({
       });
     } catch (err) {
       setSubmitError(err instanceof Error ? err.message : isZh ? '注册失败' : 'Registration failed');
+    } finally {
+      setSubmitting(false);
+    }
+  }
+
+  async function handleVerifyEmailSubmit(e: React.FormEvent) {
+    e.preventDefault();
+    if (!pendingVerify) return;
+    setSubmitError(null);
+    if (!isValidVerificationCodeFormat(verifyCode.trim())) {
+      setSubmitError(isZh ? '请输入 6 位数字邮箱认证码。' : 'Please enter the 6-digit verification code.');
+      return;
+    }
+    setSubmitting(true);
+    try {
+      const res = await fetch('/api/auth/email-verification/verify', {
+        method: 'POST',
+        credentials: 'include',
+        headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'XMLHttpRequest' },
+        body: JSON.stringify({
+          email: pendingVerify.email,
+          code: verifyCode.trim(),
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        throw new Error(data.message || (isZh ? '邮箱认证码无效或已过期。' : 'Invalid or expired verification code.'));
+      }
+      await onCompleted({
+        action: 'registered_new_account',
+        user: data.user,
+        sessionToken: data.sessionToken,
+        redirectTo: pendingVerify.redirectTo,
+      });
+    } catch (err) {
+      setSubmitError(err instanceof Error ? err.message : isZh ? '邮箱认证失败' : 'Email verification failed');
+    } finally {
+      setSubmitting(false);
+    }
+  }
+
+  async function handleResendVerification() {
+    if (!pendingVerify || resendCooldownSec > 0 || submitting) return;
+    setSubmitError(null);
+    setSubmitting(true);
+    try {
+      const res = await fetch('/api/auth/email-verification/send', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'XMLHttpRequest' },
+        body: JSON.stringify({ email: pendingVerify.email }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        if (typeof data.retryAfterSec === 'number' && data.retryAfterSec > 0) {
+          setResendCooldownSec(data.retryAfterSec);
+        }
+        throw new Error(data.message || (isZh ? '重发认证邮件失败。' : 'Failed to resend verification email.'));
+      }
+      setResendCooldownSec(data.cooldownSec || DEFAULT_EMAIL_VERIFICATION_COOLDOWN_SEC);
+    } catch (err) {
+      setSubmitError(err instanceof Error ? err.message : isZh ? '重发失败' : 'Resend failed');
     } finally {
       setSubmitting(false);
     }
@@ -221,6 +312,96 @@ export function SocialOnboardingCard({
           >
             {isZh ? '返回重新登录' : 'Return to Sign In'}
           </button>
+        </div>
+      ) : pendingVerify ? (
+        <div className="space-y-4">
+          <div className="space-y-1.5">
+            <h2 className="font-display text-lg font-bold tracking-tight text-slate-900 dark:text-white">
+              {isZh ? '验证您的邮箱以完成注册' : 'Verify Your Email to Finish Sign-Up'}
+            </h2>
+            <p className="text-xs text-slate-600 dark:text-slate-400 leading-relaxed">
+              {isZh ? (
+                <>
+                  您的账号已创建。我们已向 <span className="font-mono font-medium text-slate-900 dark:text-white">{pendingVerify.email}</span> 发送 6 位邮箱认证码（10 分钟内有效），请完成验证后自动登录。
+                </>
+              ) : (
+                <>
+                  Your account has been created. Enter the 6-digit verification code sent to{' '}
+                  <span className="font-mono font-medium text-slate-900 dark:text-white">{pendingVerify.email}</span>{' '}
+                  (valid for 10 minutes) to complete sign-in.
+                </>
+              )}
+            </p>
+          </div>
+
+          {submitError && (
+            <div className="p-3 rounded-lg bg-red-50 dark:bg-red-950/30 border border-red-200 dark:border-red-900/60 flex items-start gap-2 text-xs text-red-700 dark:text-red-300">
+              <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+              <span>{submitError}</span>
+            </div>
+          )}
+
+          <form onSubmit={handleVerifyEmailSubmit} className="space-y-3">
+            <div>
+              <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
+                {isZh ? '6 位邮箱认证码' : '6-Digit Verification Code'}
+              </label>
+              <input
+                type="text"
+                inputMode="numeric"
+                autoComplete="one-time-code"
+                maxLength={6}
+                value={verifyCode}
+                disabled={submitting}
+                onChange={(e) => {
+                  setVerifyCode(e.target.value.replace(/\D/g, '').slice(0, 6));
+                  setSubmitError(null);
+                }}
+                placeholder="000000"
+                className="w-full px-3 py-2 text-base font-mono text-center tracking-[0.35em] tabular-nums rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-white"
+              />
+            </div>
+
+            <button
+              type="submit"
+              disabled={submitting || verifyCode.trim().length !== 6}
+              className="w-full min-h-[40px] rounded-lg bg-indigo-600 hover:bg-indigo-700 disabled:opacity-60 text-white text-xs font-medium flex items-center justify-center gap-1.5 transition-colors"
+            >
+              <CheckCircle2 className="w-3.5 h-3.5" />
+              <span>
+                {submitting
+                  ? isZh
+                    ? '正在认证邮箱...'
+                    : 'Verifying...'
+                  : isZh
+                    ? '验证邮箱并完成登录'
+                    : 'Verify Email & Sign In'}
+              </span>
+            </button>
+          </form>
+
+          <div className="flex items-center justify-between text-xs pt-1">
+            <span className="text-slate-500 dark:text-slate-400">
+              {isZh ? '未收到认证邮件？' : "Didn't get the code?"}
+            </span>
+            <button
+              type="button"
+              disabled={resendCooldownSec > 0 || submitting}
+              onClick={() => void handleResendVerification()}
+              className="inline-flex items-center gap-1 font-medium text-indigo-600 dark:text-indigo-400 hover:underline disabled:opacity-50 tabular-nums"
+            >
+              <RefreshCw className="w-3 h-3" />
+              <span>
+                {resendCooldownSec > 0
+                  ? isZh
+                    ? `${resendCooldownSec}s 后重发`
+                    : `Resend in ${resendCooldownSec}s`
+                  : isZh
+                    ? '重发认证邮件'
+                    : 'Resend Code'}
+              </span>
+            </button>
+          </div>
         </div>
       ) : (
         <>
@@ -406,6 +587,18 @@ export function SocialOnboardingCard({
                   className="w-full px-3 py-2 text-xs rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-white"
                 />
               </div>
+
+              {smtpConfigured === false &&
+                !(profile.emailVerified && profile.email.toLowerCase() === regEmail.trim().toLowerCase()) && (
+                  <div className="p-2.5 rounded-lg bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-900/60 flex items-start gap-2 text-[11px] text-amber-800 dark:text-amber-300 leading-relaxed">
+                    <AlertCircle className="w-3.5 h-3.5 shrink-0 mt-0.5" />
+                    <span>
+                      {isZh
+                        ? '当前未配置 SMTP 邮件服务器，无法对未验证邮箱发送认证邮件，请联系管理员先在后台配置 SMTP。'
+                        : 'SMTP mail server is not configured. Please ask an administrator to configure SMTP before registering an unverified email.'}
+                    </span>
+                  </div>
+                )}
 
               <button
                 type="submit"

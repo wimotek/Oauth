@@ -219,12 +219,44 @@ export interface AuthPolicyConfig {
   enablePasskeysWebAuthn: boolean;
   enableDeviceFlowRfc8628: boolean;
   jitVerifiedEmailAutoLink: boolean;
+  /** Require users to verify their email address before signing in or authorizing OAuth apps (default true) */
+  requireEmailVerification?: boolean;
   ipRateLimitPerMin: number;
   lockoutThreshold: number;
   captchaProvider: CaptchaProvider;
   captchaSiteKey: string;
   /** Global SSO browser session & default refresh token TTL in hours (default 168 = 7 days) */
   sessionTtlHours?: number;
+}
+
+export type SmtpTlsMode = 'starttls' | 'tls' | 'none';
+
+export interface SmtpConfigDTO {
+  enabled: boolean;
+  host: string;
+  port: number;
+  username: string;
+  hasPassword: boolean;
+  passwordMasked: string;
+  fromAddress: string;
+  fromName: string;
+  tlsMode: SmtpTlsMode;
+  source: 'admin_console' | 'env' | 'unconfigured';
+  configured: boolean;
+  updatedAt: string;
+}
+
+export interface RedisConfigDTO {
+  enabled: boolean;
+  addr: string;
+  db: number;
+  tlsEnabled: boolean;
+  hasPassword: boolean;
+  passwordMasked: string;
+  simulatedDown: boolean;
+  activeMode: CacheMode;
+  source: 'admin_console' | 'config';
+  updatedAt: string;
 }
 
 export interface WebhookSubscription {
@@ -263,6 +295,7 @@ export interface DeviceAuthSession {
 export interface AuthUser {
   sub: string;
   email: string;
+  emailVerified?: boolean;
   name: string;
   role: 'super_admin' | 'developer' | 'member';
   provider: string;

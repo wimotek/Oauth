@@ -47,6 +47,7 @@ import { CollapsibleCodeBlock } from './CollapsibleCodeBlock';
 
 type FactorTab = 'methods' | 'passkeys' | 'password' | 'totp';
 type RoleFilter = 'all' | 'super_admin' | 'member';
+type VerificationFilter = 'all' | 'verified' | 'unverified';
 
 interface TotpEnrollResponse {
   secret: string;
@@ -100,6 +101,7 @@ interface IdentityDirectoryViewProps {
   onDeletePasskey: (credentialId: string) => Promise<void>;
   onCreateWebhook: (payload: { name: string; targetUrl: string; signingSecret: string }) => Promise<void>;
   onDeleteWebhook: (id: string) => Promise<void>;
+  onSendVerification?: (userId: string) => Promise<{ email: string }>;
   onOpenPlatformUsers?: () => void;
 }
 
@@ -218,6 +220,7 @@ export function IdentityDirectoryView({
   onDeletePasskey,
   onCreateWebhook,
   onDeleteWebhook,
+  onSendVerification,
   onOpenPlatformUsers,
 }: IdentityDirectoryViewProps) {
   const t = TRANSLATIONS[locale];
@@ -225,6 +228,7 @@ export function IdentityDirectoryView({
 
   const [searchQuery, setSearchQuery] = useState('');
   const [roleFilter, setRoleFilter] = useState<RoleFilter>('all');
+  const [verificationFilter, setVerificationFilter] = useState<VerificationFilter>('all');
   const [showFactorsHelp, setShowFactorsHelp] = useState(false);
 
   // Create User Modal
@@ -279,6 +283,7 @@ export function IdentityDirectoryView({
   const [confirmDeleteWebhook, setConfirmDeleteWebhook] = useState<WebhookSubscription | null>(null);
   const [deletingWebhookId, setDeletingWebhookId] = useState<string | null>(null);
   const [togglingUserId, setTogglingUserId] = useState<string | null>(null);
+  const [sendingVerificationUserId, setSendingVerificationUserId] = useState<string | null>(null);
 
   // JIT simulator state
   const [jitEmail, setJitEmail] = useState('');
@@ -316,11 +321,18 @@ export function IdentityDirectoryView({
     [passkeys, factorUser]
   );
 
+  const unverifiedCount = useMemo(
+    () => users.filter((u) => !u.emailVerified).length,
+    [users]
+  );
+
   const filteredUsers = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     return users.filter((u) => {
       if (roleFilter === 'super_admin' && u.role !== 'super_admin') return false;
       if (roleFilter === 'member' && u.role === 'super_admin') return false;
+      if (verificationFilter === 'verified' && !u.emailVerified) return false;
+      if (verificationFilter === 'unverified' && u.emailVerified) return false;
       if (!q) return true;
       return (
         u.email.toLowerCase().includes(q) ||
@@ -329,7 +341,7 @@ export function IdentityDirectoryView({
         (u.role || 'member').toLowerCase().includes(q)
       );
     });
-  }, [users, searchQuery, roleFilter]);
+  }, [users, searchQuery, roleFilter, verificationFilter]);
 
   function copySnippet(key: string, text: string) {
     navigator.clipboard?.writeText(text).catch(() => {});
@@ -700,6 +712,29 @@ export function IdentityDirectoryView({
     }
   }
 
+  async function handleSendVerificationEmail(u: IdentityUser) {
+    if (!onSendVerification) return;
+    setSendingVerificationUserId(u.id);
+    try {
+      const res = await onSendVerification(u.id);
+      toast.success(
+        isZh
+          ? `已向 ${res.email || u.email} 发送邮箱认证邮件。`
+          : `Verification email sent to ${res.email || u.email}.`
+      );
+    } catch (err) {
+      toast.error(
+        err instanceof Error
+          ? err.message
+          : isZh
+            ? '发送认证邮件失败'
+            : 'Failed to send verification email'
+      );
+    } finally {
+      setSendingVerificationUserId(null);
+    }
+  }
+
   async function handleUnlink(u: IdentityUser, identityId: string, label: string) {
     try {
       await onUnlinkIdentity(u.id, identityId);
@@ -938,6 +973,11 @@ export function IdentityDirectoryView({
               <span className="text-xs text-slate-400">·</span>
               <span className="text-xs text-slate-500 dark:text-slate-400 font-mono tabular-nums">
                 {isZh ? `系统管理员 ${adminUsers.length} 位` : `${adminUsers.length} Super Admin(s)`} · {passkeys.length} Passkey(s)
+                {unverifiedCount > 0
+                  ? isZh
+                    ? ` · ${unverifiedCount} 位待邮箱认证`
+                    : ` · ${unverifiedCount} unverified`
+                  : ''}
               </span>
             </div>
             <p className="text-[11px] text-slate-500 dark:text-slate-400">
@@ -948,6 +988,29 @@ export function IdentityDirectoryView({
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
+            <div className="inline-flex rounded-lg border border-slate-200 dark:border-slate-700 p-0.5 text-xs bg-slate-50 dark:bg-slate-900">
+              {(
+                [
+                  { id: 'all', label: isZh ? '全部邮箱' : 'All Emails' },
+                  { id: 'verified', label: isZh ? '已认证' : 'Verified' },
+                  { id: 'unverified', label: isZh ? `未认证 (${unverifiedCount})` : `Unverified (${unverifiedCount})` },
+                ] as const
+              ).map((tab) => (
+                <button
+                  key={tab.id}
+                  type="button"
+                  onClick={() => setVerificationFilter(tab.id)}
+                  className={`px-2.5 py-1 rounded-md font-medium transition-colors whitespace-nowrap ${
+                    verificationFilter === tab.id
+                      ? 'bg-white dark:bg-slate-800 text-slate-900 dark:text-white shadow-xs'
+                      : 'text-slate-500 hover:text-slate-800 dark:hover:text-slate-200'
+                  }`}
+                >
+                  {tab.label}
+                </button>
+              ))}
+            </div>
+
             <div className="inline-flex rounded-lg border border-slate-200 dark:border-slate-700 p-0.5 text-xs bg-slate-50 dark:bg-slate-900">
               {(
                 [
@@ -1042,8 +1105,20 @@ export function IdentityDirectoryView({
                           )}
                         </div>
                         <div className="font-mono text-slate-600 dark:text-slate-400">{u.email}</div>
-                        <div className="mt-0.5 text-[11px] font-mono text-slate-400">
-                          {u.id} · {u.emailVerified ? 'email_verified' : 'unverified'}
+                        <div className="mt-0.5 flex items-center gap-1.5 text-[11px]">
+                          <span className="font-mono text-slate-400">{u.id}</span>
+                          <span className="text-slate-300 dark:text-slate-700">·</span>
+                          {u.emailVerified ? (
+                            <span className="inline-flex items-center gap-1 font-medium text-emerald-700 dark:text-emerald-400">
+                              <CheckCircle2 className="w-3 h-3" />
+                              <span>{isZh ? '邮箱已认证' : 'Email verified'}</span>
+                            </span>
+                          ) : (
+                            <span className="inline-flex items-center gap-1 font-medium text-amber-700 dark:text-amber-400">
+                              <AlertCircle className="w-3 h-3" />
+                              <span>{isZh ? '待邮箱认证' : 'Unverified email'}</span>
+                            </span>
+                          )}
                         </div>
                       </td>
 
@@ -1156,6 +1231,24 @@ export function IdentityDirectoryView({
 
                       <td className="py-3.5 px-4 align-top text-right whitespace-nowrap">
                         <div className="inline-flex items-center gap-1.5">
+                          {!u.emailVerified && u.status === 'active' && onSendVerification && (
+                            <button
+                              type="button"
+                              disabled={sendingVerificationUserId === u.id}
+                              title={isZh ? '发送邮箱认证邮件' : 'Send email verification'}
+                              onClick={() => void handleSendVerificationEmail(u)}
+                              className="px-2 py-1.5 rounded-md border border-indigo-200 dark:border-indigo-900/60 text-indigo-700 dark:text-indigo-300 hover:bg-indigo-50 dark:hover:bg-indigo-950/40 text-xs font-medium inline-flex items-center gap-1 whitespace-nowrap transition-colors disabled:opacity-40"
+                            >
+                              <Mail className="w-3 h-3" />
+                              <span>
+                                {sendingVerificationUserId === u.id
+                                  ? '...'
+                                  : isZh
+                                    ? '发认证邮件'
+                                    : 'Verify Email'}
+                              </span>
+                            </button>
+                          )}
                           <button
                             type="button"
                             title={isZh ? '弹窗编辑用户资料与角色' : 'Edit user'}

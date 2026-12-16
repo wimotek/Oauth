@@ -14,6 +14,7 @@ import {
   Menu,
   X,
   Loader2,
+  Mail,
 } from 'lucide-react';
 import type {
   AppQuotaStatus,
@@ -44,7 +45,8 @@ import { canAccessConsoleTab, defaultConsoleTabForRole } from './lib/tenantQuota
 import { registerBrowserPasskey } from './lib/webauthn';
 import { toast } from './lib/toast';
 import { BrandMark } from './components/ProviderIcons';
-import { HostedLoginCard } from './components/HostedLoginCard';
+import { HostedLoginCard, type EmailVerificationChallengeState } from './components/HostedLoginCard';
+import { EmailChangeModal } from './components/EmailChangeModal';
 
 type ConsoleTab =
   | 'overview'
@@ -169,6 +171,7 @@ function KeepAlivePane({ active, children }: { active: boolean; children: React.
 
 
 const DEFAULT_AUTH_POLICY: AuthPolicyConfig = {
+  requireEmailVerification: true,
   enablePasswordArgon2id: true,
   enableEmailOtpMagicLink: true,
   enableTotp2fa: true,
@@ -239,6 +242,8 @@ export default function App() {
   const [authPolicy, setAuthPolicy] = useState<AuthPolicyConfig>(
     () => initialBoot?.authPolicy || DEFAULT_AUTH_POLICY
   );
+  const [smtpConfigured, setSmtpConfigured] = useState<boolean>(false);
+  const [emailChangeModalOpen, setEmailChangeModalOpen] = useState<boolean>(false);
   const [identityUsers, setIdentityUsers] = useState<IdentityUser[]>([]);
   const [passkeys, setPasskeys] = useState<PasskeyCredential[]>([]);
   const [webhooks, setWebhooks] = useState<WebhookSubscription[]>([]);
@@ -262,6 +267,12 @@ export default function App() {
   const [authError, setAuthError] = useState<string | null>(() => (initialParams.get('auth_error') || '').trim() || null);
   const [pendingSocialToken, setPendingSocialToken] = useState<string | null>(
     () => (initialParams.get('social_pending') || '').trim() || null
+  );
+  const [pendingEmailVerification, setPendingEmailVerification] = useState<EmailVerificationChallengeState | null>(
+    () => {
+      const verifyEmail = (initialParams.get('verify_email') || '').trim();
+      return verifyEmail ? { email: verifyEmail } : null;
+    }
   );
   const [busyAuthProvider, setBusyAuthProvider] = useState<string | null>(null);
   const [authPhase, setAuthPhase] = useState<'verifying' | 'loading_console' | null>(null);
@@ -309,6 +320,28 @@ export default function App() {
   useEffect(() => {
     document.documentElement.classList.toggle('dark', darkMode);
   }, [darkMode]);
+
+  // Keep public SMTP readiness status in sync for registration & email-change flows
+  useEffect(() => {
+    let active = true;
+    fetch('/api/security/policy/public', { cache: 'no-store' })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (!active || !data) return;
+        if (typeof data.smtpConfigured === 'boolean') {
+          setSmtpConfigured(data.smtpConfigured);
+        }
+        if (data.policy) {
+          setAuthPolicy(data.policy);
+        }
+      })
+      .catch(() => {
+        // non-blocking public policy sync
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
 
   useEffect(() => {
     userRoleRef.current = user?.role;
@@ -443,6 +476,7 @@ export default function App() {
       if (policyRes.ok) {
         const data = await policyRes.json();
         if (data.policy) setAuthPolicy(data.policy);
+        if (typeof data.smtpConfigured === 'boolean') setSmtpConfigured(data.smtpConfigured);
       }
       if (platformUsersRes.ok) {
         const data = await platformUsersRes.json();
@@ -470,20 +504,56 @@ export default function App() {
         const isPreviewMode = params.get('preview') === '1';
         const callbackAuthError = (params.get('auth_error') || '').trim();
         const callbackSocialPending = (params.get('social_pending') || '').trim();
+        const callbackVerifyEmail = (params.get('verify_email') || '').trim();
+        const callbackVerifyToken = (params.get('verify_email_token') || '').trim();
         if (queryAuthReq) {
           setOauthAuthReq(queryAuthReq);
         }
-        if (callbackAuthError || callbackSocialPending) {
+        if (callbackAuthError || callbackSocialPending || callbackVerifyEmail || callbackVerifyToken) {
           if (callbackAuthError) setAuthError(callbackAuthError);
           if (callbackSocialPending) setPendingSocialToken(callbackSocialPending);
+          if (callbackVerifyEmail) setPendingEmailVerification({ email: callbackVerifyEmail });
           params.delete('auth_error');
           params.delete('social_pending');
+          params.delete('verify_email');
+          params.delete('verify_email_token');
           const nextSearch = params.toString();
           window.history.replaceState(
             {},
             '',
             `${window.location.pathname}${nextSearch ? `?${nextSearch}` : ''}${window.location.hash}`
           );
+        }
+        if (callbackVerifyToken) {
+          void (async () => {
+            try {
+              const verifyRes = await fetch('/api/auth/email-verification/verify', {
+                method: 'POST',
+                credentials: 'include',
+                headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'XMLHttpRequest' },
+                body: JSON.stringify({ token: callbackVerifyToken, clientId: queryClientId || undefined }),
+              });
+              const verifyData = await verifyRes.json().catch(() => ({}));
+              if (!mounted) return;
+              if (!verifyRes.ok) {
+                setAuthError(verifyData.message || 'Verification link expired or already used.');
+                return;
+              }
+              setPendingEmailVerification(null);
+              setAuthError(null);
+              if (queryAuthReq && !verifyData.requiresSignIn) {
+                window.location.assign(`/oauth/authorize/resume?auth_req=${encodeURIComponent(queryAuthReq)}`);
+                return;
+              }
+              toast.success(
+                verifyData.requiresSignIn
+                  ? 'Email verified successfully. Please sign in with your password.'
+                  : `Email ${verifyData.email || ''} verified successfully.`
+              );
+            } catch {
+              if (mounted) setAuthError('Failed to verify email link. Please try again.');
+            }
+          })();
         }
 
         let data = readWindowBoot();
@@ -626,6 +696,17 @@ export default function App() {
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) {
+        if (res.status === 403 && data.error === 'email_verification_required' && data.email) {
+          setPendingEmailVerification({
+            email: data.email,
+            expiresInSec: data.expiresInSec,
+            cooldownSec: data.cooldownSec,
+            retryAfterSec: data.retryAfterSec,
+            message: data.message,
+          });
+          setAuthError(null);
+          return;
+        }
         setAuthError(
           data.message ||
             (locale === 'zh-CN' || locale === 'zh-TW'
@@ -1317,6 +1398,17 @@ export default function App() {
     }
   }
 
+  async function handleSendUserVerification(userId: string) {
+    const res = await authFetch(`/api/users/${encodeURIComponent(userId)}/verification/send`, {
+      method: 'POST',
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      throw new Error(data.message || 'Failed to send verification email');
+    }
+    return { email: String(data.email || '') };
+  }
+
   async function handleUpdatePlatformTiers(tiers: PlatformTierConfig[]) {
     const res = await authFetch('/api/platform-tiers', {
       method: 'PUT',
@@ -1577,6 +1669,7 @@ export default function App() {
               <SocialOnboardingCard
                 locale={locale}
                 pendingToken={pendingSocialToken}
+                smtpConfigured={smtpConfigured}
                 onCancel={() => {
                   setPendingSocialToken(null);
                   setAuthError(null);
@@ -1589,8 +1682,25 @@ export default function App() {
               locale={locale}
               connectors={connectors}
               authPolicy={authPolicy}
+              smtpConfigured={smtpConfigured}
               theme={portalTheme}
               clientId={selectedLabClientId}
+              pendingEmailVerification={pendingEmailVerification}
+              onClearPendingEmailVerification={() => setPendingEmailVerification(null)}
+              onEmailVerified={(result) => {
+                setPendingEmailVerification(null);
+                setAuthError(null);
+                if (oauthAuthReq && !result.requiresSignIn) {
+                  window.location.assign(`/oauth/authorize/resume?auth_req=${encodeURIComponent(oauthAuthReq)}`);
+                  return;
+                }
+                const zh = locale === 'zh-CN' || locale === 'zh-TW';
+                toast.success(
+                  zh
+                    ? `邮箱 ${result.email} 认证成功！现在可正常通过 OAuth 授权登录接入网站。`
+                    : `Email ${result.email} verified successfully. You can now sign in to connected applications.`
+                );
+              }}
               onPasswordSignIn={handlePasswordSignIn}
               onSocialSignIn={handleSocialSignIn}
               onAuthCompleted={handleAuthCompleted}
@@ -1683,7 +1793,7 @@ export default function App() {
           <div className="text-xs min-w-0 space-y-0.5">
             <div className="font-medium text-slate-900 dark:text-white truncate">{user.name}</div>
             <div className="text-slate-500 dark:text-slate-400 truncate font-mono">{user.email}</div>
-            <div className="pt-1">
+            <div className="pt-1 flex items-center justify-between gap-2">
               <span
                 className={`inline-flex items-center px-2 py-0.5 rounded text-[10px] font-medium ${
                   isSuperAdmin
@@ -1693,6 +1803,14 @@ export default function App() {
               >
                 {roleSummaryLabel}
               </span>
+              <button
+                type="button"
+                onClick={() => setEmailChangeModalOpen(true)}
+                className="inline-flex items-center gap-1 text-[11px] font-medium text-indigo-600 dark:text-indigo-400 hover:underline whitespace-nowrap shrink-0"
+              >
+                <Mail className="w-3 h-3" />
+                <span>{isZh ? '修改邮箱' : 'Change Email'}</span>
+              </button>
             </div>
           </div>
           <button
@@ -1756,7 +1874,20 @@ export default function App() {
               <div className="text-xs min-w-0 space-y-0.5">
                 <div className="font-medium text-slate-900 dark:text-white truncate">{user.name}</div>
                 <div className="text-slate-500 dark:text-slate-400 truncate font-mono">{user.email}</div>
-                <div className="text-[11px] text-indigo-600 dark:text-indigo-400 font-medium">{roleSummaryLabel}</div>
+                <div className="pt-1 flex items-center justify-between gap-2">
+                  <span className="text-[11px] text-indigo-600 dark:text-indigo-400 font-medium">{roleSummaryLabel}</span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMobileMenuOpen(false);
+                      setEmailChangeModalOpen(true);
+                    }}
+                    className="inline-flex items-center gap-1 text-[11px] font-medium text-indigo-600 dark:text-indigo-400 hover:underline whitespace-nowrap shrink-0"
+                  >
+                    <Mail className="w-3 h-3" />
+                    <span>{isZh ? '修改邮箱' : 'Change Email'}</span>
+                  </button>
+                </div>
               </div>
               <button
                 type="button"
@@ -1841,6 +1972,7 @@ export default function App() {
                     <KeepAlivePane active={effectiveActiveTab === 'overview'}>
                       <OverviewView
                         locale={locale}
+                        sessionToken={sessionToken}
                         config={effectiveConfig}
                         counts={counts}
                         jwksKid={jwksKid}
@@ -1849,6 +1981,11 @@ export default function App() {
                         onSimulateCacheFailover={handleSimulateCacheFailover}
                         onRotateSigningKey={handleRotateSigningKey}
                         onPurgeRetiringKeys={handlePurgeRetiringKeys}
+                        onNavigate={(targetTab) => handleSelectTab(targetTab)}
+                        onRedisUpdated={({ config: nextCfg, cacheStats: nextStats }) => {
+                          setConfig(nextCfg);
+                          setCacheStats(nextStats);
+                        }}
                       />
                     </KeepAlivePane>
                   )}
@@ -1941,6 +2078,7 @@ export default function App() {
                         onDeletePasskey={handleDeletePasskey}
                         onCreateWebhook={handleCreateWebhook}
                         onDeleteWebhook={handleDeleteWebhook}
+                        onSendVerification={handleSendUserVerification}
                         onOpenPlatformUsers={() => handleSelectTab('platform_users')}
                       />
                     </KeepAlivePane>
@@ -1954,6 +2092,7 @@ export default function App() {
                         sessionToken={sessionToken}
                         issuerUrl={effectiveIssuerUrl}
                         onSavePolicy={handleSavePolicy}
+                        onSmtpStatusChange={setSmtpConfigured}
                       />
                     </KeepAlivePane>
                   )}
@@ -1998,6 +2137,23 @@ export default function App() {
           </Suspense>
         </main>
       </div>
+
+      <EmailChangeModal
+        open={emailChangeModalOpen}
+        locale={locale}
+        currentEmail={user.email}
+        sessionToken={sessionToken}
+        smtpConfigured={smtpConfigured}
+        isAdmin={isSuperAdmin}
+        onClose={() => setEmailChangeModalOpen(false)}
+        onNavigateToSmtp={() => handleSelectTab('security')}
+        onEmailUpdated={(updatedUser) => {
+          setUser((prev) => (prev ? { ...prev, email: updatedUser.email, emailVerified: true } : updatedUser));
+          if (sessionToken) {
+            void fetchProtectedData(sessionToken, user.role);
+          }
+        }}
+      />
     </div>
   );
 }

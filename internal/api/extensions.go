@@ -1097,17 +1097,43 @@ func (s *appServer) handleSocialRegister(w http.ResponseWriter, r *http.Request)
 		CreatedAt:      nowISO,
 		LastLoginAt:    nowISO,
 	}
+	if s.policy.RequireEmailVerification && !emailVerified {
+		if _, _, smtpConfigured := s.resolveEffectiveSMTPConfigLocked(); !smtpConfigured {
+			writeJSON(w, http.StatusServiceUnavailable, map[string]any{
+				"error":   "smtp_not_configured",
+				"message": "SMTP mail server is not configured. Please ask the administrator to configure and enable SMTP in Security Policy before registering with an unverified email.",
+			})
+			return
+		}
+	}
+
 	s.users = append([]identityUser{newUser}, s.users...)
 	s.persistUserLocked(newUser)
 	s.persistIdentityLocked(newUser.ID, newIdent)
 	s.persistUserAllowedMethodsLocked()
 
+	if s.policy.RequireEmailVerification && !newUser.EmailVerified {
+		s.issueEmailVerificationChallengeLocked(r, newUser, true)
+		writeJSON(w, http.StatusCreated, map[string]any{
+			"ok":                        true,
+			"action":                    "registered_new_account",
+			"requiresEmailVerification": true,
+			"email":                     newUser.Email,
+			"expiresInSec":              int(emailVerificationTTL.Seconds()),
+			"cooldownSec":               int(emailVerificationCooldown.Seconds()),
+			"redirectTo":                p.RedirectTo,
+			"message":                   "Account created. Please verify your email address using the 6-digit code sent to your inbox before signing in.",
+		})
+		return
+	}
+
 	sessUser := authUser{
-		Sub:      newUser.ID,
-		Email:    newUser.Email,
-		Name:     newUser.DisplayName,
-		Role:     "member",
-		Provider: p.Provider,
+		Sub:           newUser.ID,
+		Email:         newUser.Email,
+		EmailVerified: newUser.EmailVerified,
+		Name:          newUser.DisplayName,
+		Role:          "member",
+		Provider:      p.Provider,
 	}
 	sessTok := "wm_sess_" + randomHex(18)
 	s.persistSessionLocked(sessTok, sessUser)

@@ -17,8 +17,11 @@ type RedisConfig struct {
 	Enabled       bool   `json:"enabled"`
 	Addr          string `json:"addr"`
 	Password      string `json:"password,omitempty"`
+	PasswordEnc   string `json:"password_enc,omitempty"`
 	DB            int    `json:"db"`
+	TLSEnabled    bool   `json:"tls_enabled,omitempty"`
 	SimulatedDown bool   `json:"simulated_down,omitempty"`
+	UpdatedAt     string `json:"updated_at,omitempty"`
 }
 
 type SystemConfig struct {

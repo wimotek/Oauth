@@ -54,19 +54,21 @@ type apiConfigPayload struct {
 }
 
 type authUser struct {
-	Sub       string          `json:"sub"`
-	Email     string          `json:"email"`
-	Name      string          `json:"name"`
-	Role      string          `json:"role"`
-	Provider  string          `json:"provider"`
-	TierID    string          `json:"tierId,omitempty"`
-	TierName  string          `json:"tierName,omitempty"`
-	Quota     *appQuotaStatus `json:"quota,omitempty"`
-	AuthTime  int64           `json:"authTime,omitempty"`
-	ExpiresAt int64           `json:"expiresAt,omitempty"`
+	Sub           string          `json:"sub"`
+	Email         string          `json:"email"`
+	EmailVerified bool            `json:"emailVerified,omitempty"`
+	Name          string          `json:"name"`
+	Role          string          `json:"role"`
+	Provider      string          `json:"provider"`
+	TierID        string          `json:"tierId,omitempty"`
+	TierName      string          `json:"tierName,omitempty"`
+	Quota         *appQuotaStatus `json:"quota,omitempty"`
+	AuthTime      int64           `json:"authTime,omitempty"`
+	ExpiresAt     int64           `json:"expiresAt,omitempty"`
 }
 
 type authPolicyConfig struct {
+	RequireEmailVerification bool   `json:"requireEmailVerification"`
 	EnablePasswordArgon2id   bool   `json:"enablePasswordArgon2id"`
 	EnableEmailOtpMagicLink  bool   `json:"enableEmailOtpMagicLink"`
 	EnableTotp2fa            bool   `json:"enableTotp2fa"`
@@ -267,6 +269,7 @@ type appServer struct {
 	oidcProvider *oidc.Provider
 
 	policy          authPolicyConfig
+	smtpCfg         *storedSmtpConfig
 	backupCfg       backupSettings
 	adminTokens     []adminApiToken
 	aiHandoffTokens []aiHandoffToken
@@ -302,6 +305,7 @@ func NewRouter(cfgMgr *config.Manager, keys *crypto.KeyManager, certSources ...s
 		keys:       keys,
 		certSource: certSource,
 		policy: authPolicyConfig{
+			RequireEmailVerification: true,
 			EnablePasswordArgon2id:   true,
 			EnableEmailOtpMagicLink:  true,
 			EnableTotp2fa:            true,
@@ -348,11 +352,9 @@ func NewRouter(cfgMgr *config.Manager, keys *crypto.KeyManager, certSources ...s
 			s.repo = repo
 			var rdb *redis.Client
 			if cfg.Redis.Enabled && cfg.Redis.Addr != "" && !cfg.Redis.SimulatedDown {
-				rdb = redis.NewClient(&redis.Options{
-					Addr:     cfg.Redis.Addr,
-					Password: cfg.Redis.Password,
-					DB:       cfg.Redis.DB,
-				})
+				if cleanAddr, host, errMsg := validateRedisAddrValue(cfg.Redis.Addr); errMsg == "" {
+					rdb = buildRedisClient(cleanAddr, host, s.resolveRedisPasswordLocked(cfg.Redis), cfg.Redis.DB, cfg.Redis.TLSEnabled)
+				}
 			}
 			s.resilient = cache.NewResilientCache(rdb, repo.DB(), repo.Driver())
 			s.seedAndLoadDBLocked(context.Background())
@@ -410,6 +412,11 @@ func NewRouter(cfgMgr *config.Manager, keys *crypto.KeyManager, certSources ...s
 
 	// Authentication & Passkey Flows
 	mux.HandleFunc("POST /api/auth/login", s.handlePasswordLogin)
+	mux.HandleFunc("POST /api/auth/register", s.handleRegister)
+	mux.HandleFunc("POST /api/auth/email-verification/send", s.handleSendEmailVerification)
+	mux.HandleFunc("POST /api/auth/email-verification/verify", s.handleVerifyEmail)
+	mux.HandleFunc("POST /api/auth/email-change/request", s.requireConsoleAuth(s.handleRequestEmailChange))
+	mux.HandleFunc("POST /api/auth/email-change/verify", s.requireConsoleAuth(s.handleVerifyEmailChange))
 	mux.HandleFunc("POST /api/auth/logout", s.handleAdminLogout)
 	mux.HandleFunc("GET /api/auth/social/pending", s.handleSocialPending)
 	mux.HandleFunc("POST /api/auth/social/bind", s.handleSocialBind)
@@ -439,6 +446,12 @@ func NewRouter(cfgMgr *config.Manager, keys *crypto.KeyManager, certSources ...s
 	// Overview, Cache Failover, Issuer URL & Database Backups
 	mux.HandleFunc("GET /api/system/overview", s.requireAdmin(s.handleOverview))
 	mux.HandleFunc("PUT /api/system/issuer", s.requireAdmin(s.handleUpdateIssuerURL))
+	mux.HandleFunc("GET /api/system/smtp", s.requireAdmin(s.handleGetSMTPConfig))
+	mux.HandleFunc("PUT /api/system/smtp", s.requireAdmin(s.handleUpdateSMTPConfig))
+	mux.HandleFunc("POST /api/system/smtp/test", s.requireAdmin(s.handleTestSMTPConfig))
+	mux.HandleFunc("GET /api/system/redis", s.requireAdmin(s.handleGetRedisConfig))
+	mux.HandleFunc("PUT /api/system/redis", s.requireAdmin(s.handleUpdateRedisConfig))
+	mux.HandleFunc("POST /api/system/redis/test", s.requireAdmin(s.handleTestAdminRedis))
 	mux.HandleFunc("POST /api/system/cache-sim", s.requireAdmin(s.handleCacheSim))
 	mux.HandleFunc("GET /api/system/backups", s.requireAdmin(s.handleListBackups))
 	mux.HandleFunc("PUT /api/system/backups/settings", s.requireAdmin(s.handleUpdateBackupSettings))
@@ -488,6 +501,7 @@ func NewRouter(cfgMgr *config.Manager, keys *crypto.KeyManager, certSources ...s
 	mux.HandleFunc("DELETE /api/users/{id}/identities/{identId}", s.requireAdmin(s.handleDeleteUserIdentity))
 	mux.HandleFunc("POST /api/users/jit-simulate", s.requireAdmin(s.handleSimulateJit))
 	mux.HandleFunc("POST /api/users/{id}/status", s.requireAdmin(s.handleUserStatus))
+	mux.HandleFunc("POST /api/users/{id}/verification/send", s.requireAdmin(s.handleAdminSendEmailVerification))
 	mux.HandleFunc("POST /api/webhooks", s.requireAdmin(s.handleCreateWebhook))
 	mux.HandleFunc("DELETE /api/webhooks/{id}", s.requireAdmin(s.handleDeleteWebhook))
 
@@ -1312,6 +1326,14 @@ func (s *appServer) handleAuthorize(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if unverifiedEmail, unverified := s.isUserEmailUnverifiedLocked(u.Sub); unverified {
+		loginURL := "/?client_id=" + url.QueryEscape(matchedApp.ClientID) +
+			"&verify_email=" + url.QueryEscape(unverifiedEmail) +
+			"&auth_error=" + url.QueryEscape("Please verify your email address before authorizing this application.")
+		http.Redirect(w, r, loginURL, http.StatusFound)
+		return
+	}
+
 	s.issueAuthorizationCodeRedirectLocked(w, r, matchedApp.ClientID, redirectURI, challenge, nonce, scope, state, u)
 }
 
@@ -1377,6 +1399,14 @@ func (s *appServer) handleAuthorizeResume(w http.ResponseWriter, r *http.Request
 	}
 	if matchedApp.RequirePkce && strings.TrimSpace(pending.CodeChallenge) == "" {
 		http.Redirect(w, r, "/?auth_error="+url.QueryEscape("PKCE S256 is required for this application. Please sign in again."), http.StatusFound)
+		return
+	}
+
+	if unverifiedEmail, unverified := s.isUserEmailUnverifiedLocked(u.Sub); unverified {
+		loginURL := "/?client_id=" + url.QueryEscape(matchedApp.ClientID) +
+			"&verify_email=" + url.QueryEscape(unverifiedEmail) +
+			"&auth_error=" + url.QueryEscape("Please verify your email address before authorizing this application.")
+		http.Redirect(w, r, loginURL, http.StatusFound)
 		return
 	}
 
@@ -2184,6 +2214,23 @@ func (s *appServer) handlePasswordLogin(w http.ResponseWriter, r *http.Request) 
 			writeJSON(w, http.StatusForbidden, map[string]any{"error": "account_banned", "message": "This account has been suspended by an administrator."})
 			return
 		}
+		// Enforce email verification strictly AFTER password check succeeds (prevents account enumeration).
+		if s.policy.RequireEmailVerification && !s.users[matchedIdx].EmailVerified {
+			retryAfterSec, rateLimited := s.issueEmailVerificationChallengeLocked(r, s.users[matchedIdx], false)
+			resp := map[string]any{
+				"error":                     "email_verification_required",
+				"requiresEmailVerification": true,
+				"email":                     s.users[matchedIdx].Email,
+				"expiresInSec":              int(emailVerificationTTL.Seconds()),
+				"cooldownSec":               int(emailVerificationCooldown.Seconds()),
+				"message":                   "Please verify your email address before signing in. A 6-digit verification code has been sent to your email.",
+			}
+			if rateLimited {
+				resp["retryAfterSec"] = retryAfterSec
+			}
+			writeJSON(w, http.StatusForbidden, resp)
+			return
+		}
 		s.users[matchedIdx].LastLoginAt = nowISO
 		s.persistUserLocked(s.users[matchedIdx])
 		role := s.users[matchedIdx].Role
@@ -2191,11 +2238,12 @@ func (s *appServer) handlePasswordLogin(w http.ResponseWriter, r *http.Request) 
 			role = "member"
 		}
 		u = authUser{
-			Sub:      s.users[matchedIdx].ID,
-			Email:    s.users[matchedIdx].Email,
-			Name:     defaultStr(s.users[matchedIdx].DisplayName, s.users[matchedIdx].Email),
-			Role:     role,
-			Provider: "argon2id_password",
+			Sub:           s.users[matchedIdx].ID,
+			Email:         s.users[matchedIdx].Email,
+			EmailVerified: s.users[matchedIdx].EmailVerified,
+			Name:          defaultStr(s.users[matchedIdx].DisplayName, s.users[matchedIdx].Email),
+			Role:          role,
+			Provider:      "argon2id_password",
 		}
 	} else {
 		u = authUser{
@@ -2246,7 +2294,17 @@ func (s *appServer) handleSendEmailOTP(w http.ResponseWriter, r *http.Request) {
 	s.cacheSetLocked("otp:email:"+email, string(payload), 5*time.Minute)
 	s.cacheSetLocked("otp:magic:"+magicTok, email, 5*time.Minute)
 	mode := s.activeCacheModeLocked()
+	smtpCfg, _, smtpConfigured := s.resolveEffectiveSMTPConfigLocked()
+	magicURL := strings.TrimRight(s.getIssuer(r), "/") + "/?magic_token=" + url.QueryEscape(magicTok)
 	s.mu.Unlock()
+
+	if smtpConfigured {
+		go func(cfg auth.SMTPConfig, recipient, c, link string) {
+			if _, err := auth.SendEmailOTPWithConfig(cfg, recipient, c, link, 5); err != nil {
+				log.Printf("[WARN] email OTP SMTP delivery failed for %s: %v", recipient, err)
+			}
+		}(smtpCfg, email, code, magicURL)
+	}
 
 	writeJSON(w, http.StatusOK, map[string]any{
 		"sent":         true,
@@ -2294,6 +2352,15 @@ func (s *appServer) handleVerifyEmailOTP(w http.ResponseWriter, r *http.Request)
 		verifiedEmail = email
 		s.cacheDeleteLocked("otp:email:" + email)
 		s.cacheDeleteLocked("otp:magic:" + saved["magicToken"])
+	}
+
+	// Completing an Email OTP / Magic Link proves inbox ownership, so mark existing unverified user as verified.
+	for i := range s.users {
+		if strings.EqualFold(s.users[i].Email, verifiedEmail) && !s.users[i].EmailVerified {
+			s.users[i].EmailVerified = true
+			s.persistUserLocked(s.users[i])
+			break
+		}
 	}
 
 	label := "Email OTP (Passwordless)"
@@ -2442,6 +2509,23 @@ func (s *appServer) handlePasskeyAuth(w http.ResponseWriter, r *http.Request) {
 	)
 	if err != nil {
 		writeJSON(w, http.StatusUnauthorized, map[string]any{"error": "passkey_verification_failed", "message": err.Error()})
+		return
+	}
+
+	if s.policy.RequireEmailVerification && !s.users[userIdx].EmailVerified {
+		retryAfterSec, rateLimited := s.issueEmailVerificationChallengeLocked(r, s.users[userIdx], false)
+		resp := map[string]any{
+			"error":                     "email_verification_required",
+			"requiresEmailVerification": true,
+			"email":                     s.users[userIdx].Email,
+			"expiresInSec":              int(emailVerificationTTL.Seconds()),
+			"cooldownSec":               int(emailVerificationCooldown.Seconds()),
+			"message":                   "Please verify your email address before signing in with Passkey.",
+		}
+		if rateLimited {
+			resp["retryAfterSec"] = retryAfterSec
+		}
+		writeJSON(w, http.StatusForbidden, resp)
 		return
 	}
 
@@ -2663,6 +2747,7 @@ func (s *appServer) handleCacheSim(w http.ResponseWriter, r *http.Request) {
 
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	s.reconfigureLiveRedisLocked(cfg.Redis)
 	s.cacheSetLocked("probe:failover", "ok", 30*time.Second)
 	writeJSON(w, http.StatusOK, map[string]any{
 		"config":     s.buildConfigPayloadLocked(r),
@@ -3745,17 +3830,29 @@ func (s *appServer) handleGetPolicy(w http.ResponseWriter, _ *http.Request) {
 	s.mu.RLock()
 	policy := s.policy
 	policy.SessionTtlHours = s.globalSessionTtlHoursLocked()
+	_, _, smtpConfigured := s.resolveEffectiveSMTPConfigLocked()
 	s.mu.RUnlock()
-	writeJSON(w, http.StatusOK, map[string]any{"policy": policy})
+	writeJSON(w, http.StatusOK, map[string]any{"policy": policy, "smtpConfigured": smtpConfigured})
 }
 
 func (s *appServer) handleUpdatePolicy(w http.ResponseWriter, r *http.Request) {
-	var next authPolicyConfig
-	if err := json.NewDecoder(r.Body).Decode(&next); err != nil {
+	rawBytes, err := io.ReadAll(io.LimitReader(r.Body, 1<<20))
+	if err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]any{"error": "invalid_json"})
 		return
 	}
+	var next authPolicyConfig
+	if err := json.Unmarshal(rawBytes, &next); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]any{"error": "invalid_json"})
+		return
+	}
+	var rawMap map[string]any
+	_ = json.Unmarshal(rawBytes, &rawMap)
+
 	s.mu.Lock()
+	if _, hasReqVerify := rawMap["requireEmailVerification"]; !hasReqVerify {
+		next.RequireEmailVerification = s.policy.RequireEmailVerification
+	}
 	if next.SessionTtlHours <= 0 {
 		next.SessionTtlHours = s.globalSessionTtlHoursLocked()
 	} else {
