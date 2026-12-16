@@ -33,8 +33,8 @@ COPY --from=web-builder /src/web/dist ./web/dist
 ARG TARGETOS=linux
 ARG TARGETARCH=amd64
 
-RUN go mod tidy && \
-    CGO_ENABLED=0 GOOS=${TARGETOS} GOARCH=${TARGETARCH} \
+RUN go mod tidy && go mod download
+RUN CGO_ENABLED=0 GOOS=${TARGETOS} GOARCH=${TARGETARCH} \
     go build -trimpath -ldflags="-s -w" -o /out/wimotek-oauth ./cmd/server
 
 # ==============================================================================
