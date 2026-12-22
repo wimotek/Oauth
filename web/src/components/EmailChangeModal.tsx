@@ -104,7 +104,7 @@ export function EmailChangeModal({
         setError(
           data.error === 'smtp_not_configured'
             ? isZh
-              ? '尚未配置 SMTP 邮件服务器，无法发送邮箱修改验证码。请先前往「安全策略 → SMTP 邮件服务器」完成配置。'
+              ? '尚未配置 SMTP 邮件服务器，无法发送邮箱修改验证码。请先前往「风控与邮件服务 → SMTP 邮件服务器」完成配置。'
               : data.message || 'SMTP mail server is not configured.'
             : data.message || (isZh ? '发送验证码失败。' : 'Failed to send verification code.')
         );
@@ -220,7 +220,7 @@ export function EmailChangeModal({
                   }}
                   className="inline-flex items-center gap-1 font-medium text-indigo-700 dark:text-indigo-300 hover:underline"
                 >
-                  <span>{isZh ? '前往安全策略配置 SMTP 服务器' : 'Go to Security Policy → SMTP Settings'}</span>
+                  <span>{isZh ? '前往风控与邮件服务配置 SMTP' : 'Go to Risk Control & SMTP Settings'}</span>
                   <ArrowRight className="w-3.5 h-3.5" />
                 </button>
               )}

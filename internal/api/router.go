@@ -268,8 +268,9 @@ type appServer struct {
 	resilient    *cache.ResilientCache
 	oidcProvider *oidc.Provider
 
-	policy          authPolicyConfig
-	smtpCfg         *storedSmtpConfig
+	policy           authPolicyConfig
+	captchaSecretEnc string
+	smtpCfg          *storedSmtpConfig
 	backupCfg       backupSettings
 	adminTokens     []adminApiToken
 	aiHandoffTokens []aiHandoffToken
@@ -423,6 +424,8 @@ func NewRouter(cfgMgr *config.Manager, keys *crypto.KeyManager, certSources ...s
 	mux.HandleFunc("POST /api/auth/social/register", s.handleSocialRegister)
 	mux.HandleFunc("POST /api/auth/email-otp/send", s.handleSendEmailOTP)
 	mux.HandleFunc("POST /api/auth/email-otp/verify", s.handleVerifyEmailOTP)
+	mux.HandleFunc("POST /api/auth/password-reset/request", s.handleRequestPasswordReset)
+	mux.HandleFunc("POST /api/auth/password-reset/verify", s.handleVerifyPasswordReset)
 	mux.HandleFunc("POST /api/auth/passkey/challenge", s.handlePasskeyChallenge)
 	mux.HandleFunc("POST /api/auth/passkey/authenticate", s.handlePasskeyAuth)
 	mux.HandleFunc("GET /api/auth/passkey/credentials", s.requireAdmin(s.handleListPasskeys))
@@ -506,8 +509,8 @@ func NewRouter(cfgMgr *config.Manager, keys *crypto.KeyManager, certSources ...s
 	mux.HandleFunc("DELETE /api/webhooks/{id}", s.requireAdmin(s.handleDeleteWebhook))
 
 	// Security & Risk Policy
-	mux.HandleFunc("GET /api/security/policy/public", s.handleGetPolicy)
-	mux.HandleFunc("GET /api/security/policy", s.requireAdmin(s.handleGetPolicy))
+	mux.HandleFunc("GET /api/security/policy/public", s.handleGetPublicPolicy)
+	mux.HandleFunc("GET /api/security/policy", s.requireAdmin(s.handleGetAdminPolicy))
 	mux.HandleFunc("PUT /api/security/policy", s.requireAdmin(s.handleUpdatePolicy))
 	mux.HandleFunc("POST /api/security/risk/test-bruteforce", s.requireAdmin(s.handleTestBruteForce))
 	mux.HandleFunc("POST /api/security/signing-key/rotate", s.requireAdmin(s.handleRotateSigningKey))
@@ -2262,54 +2265,110 @@ func (s *appServer) handlePasswordLogin(w http.ResponseWriter, r *http.Request) 
 }
 
 func (s *appServer) handleSendEmailOTP(w http.ResponseWriter, r *http.Request) {
-	s.mu.RLock()
+	var body struct {
+		Email           string `json:"email"`
+		CaptchaVerified bool   `json:"captchaVerified"`
+		CaptchaToken    string `json:"captchaToken"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]any{"error": "invalid_json", "message": "Invalid JSON payload."})
+		return
+	}
+
+	clientIP := extractClientIP(r)
+
+	s.mu.Lock()
+	if allowed, retrySec := s.checkEmailVerifyIPRateLimitLocked(r); !allowed {
+		s.mu.Unlock()
+		writeJSON(w, http.StatusTooManyRequests, map[string]any{
+			"error":         "rate_limited",
+			"retryAfterSec": retrySec,
+			"message":       fmt.Sprintf("Too many requests from this IP. Please wait %ds.", retrySec),
+		})
+		return
+	}
 	enabled := s.policy.EnableEmailOtpMagicLink
-	s.mu.RUnlock()
+	provider := s.policy.CaptchaProvider
+	captchaSecret := s.decryptCaptchaSecretLocked()
+	s.mu.Unlock()
+
 	if !enabled {
 		writeJSON(w, http.StatusForbidden, map[string]any{"error": "auth_method_disabled", "message": "Email OTP / Magic Link is disabled by Auth Policy."})
 		return
 	}
-	var body struct {
-		Email string `json:"email"`
+	if ok, msg := s.verifyCaptchaSubmission(r.Context(), provider, body.CaptchaVerified, body.CaptchaToken, captchaSecret, clientIP); !ok {
+		writeJSON(w, http.StatusBadRequest, map[string]any{"error": "captcha_required", "message": msg})
+		return
 	}
-	_ = json.NewDecoder(r.Body).Decode(&body)
+
 	email := strings.ToLower(strings.TrimSpace(body.Email))
-	if !strings.Contains(email, "@") {
-		writeJSON(w, http.StatusBadRequest, map[string]any{"error": "invalid_email", "message": "Please enter a valid email address"})
+	if !isValidEmailAddr(email) {
+		writeJSON(w, http.StatusBadRequest, map[string]any{"error": "invalid_email", "message": "Please enter a valid email address."})
+		return
+	}
+
+	s.mu.Lock()
+	smtpCfg, _, smtpConfigured := s.resolveEffectiveSMTPConfigLocked()
+	if !smtpConfigured {
+		s.mu.Unlock()
+		writeJSON(w, http.StatusServiceUnavailable, map[string]any{
+			"error":   "smtp_not_configured",
+			"message": "SMTP mail server is not configured. Please configure and enable SMTP in Risk Control & SMTP first.",
+		})
+		return
+	}
+	if allowed, reason, retrySec := s.checkEmailSendQuotaLocked("otp", email, clientIP); !allowed {
+		s.mu.Unlock()
+		writeJSON(w, http.StatusTooManyRequests, map[string]any{
+			"error":         reason,
+			"retryAfterSec": retrySec,
+			"message":       emailQuotaErrorMessage(reason, retrySec, "OTP"),
+		})
+		return
+	}
+	s.recordEmailSentLocked("otp", email, clientIP)
+
+	mode := s.activeCacheModeLocked()
+	// Anti-enumeration: return identical neutral success without sending if OTP is disabled for this specific account.
+	otpAllowedForUser := true
+	for _, u := range s.users {
+		if strings.EqualFold(u.Email, email) && !s.effectiveUserMethodsLocked(u).EmailOtp {
+			otpAllowedForUser = false
+			break
+		}
+	}
+	if !otpAllowedForUser {
+		s.mu.Unlock()
+		writeJSON(w, http.StatusOK, map[string]any{
+			"sent":         true,
+			"email":        email,
+			"expiresInSec": int(emailOTPTTL.Seconds()),
+			"cooldownSec":  int(emailSendCooldown.Seconds()),
+			"cacheBackend": mode,
+		})
 		return
 	}
 
 	code := randomDigits(6)
 	magicTok := randomHex(16)
-	payload, _ := json.Marshal(map[string]string{"code": code, "magicToken": magicTok})
-
-	s.mu.Lock()
-	for _, u := range s.users {
-		if strings.ToLower(u.Email) == email && !s.effectiveUserMethodsLocked(u).EmailOtp {
-			s.mu.Unlock()
-			writeJSON(w, http.StatusForbidden, map[string]any{"error": "factor_disabled_for_user", "message": "Email OTP sign-in is disabled for this account."})
-			return
-		}
-	}
-	s.cacheSetLocked("otp:email:"+email, string(payload), 5*time.Minute)
-	s.cacheSetLocked("otp:magic:"+magicTok, email, 5*time.Minute)
-	mode := s.activeCacheModeLocked()
-	smtpCfg, _, smtpConfigured := s.resolveEffectiveSMTPConfigLocked()
+	payload, _ := json.Marshal(emailOTPRecord{Code: code, MagicToken: magicTok})
+	s.cacheSetLocked("otp:email:"+email, string(payload), emailOTPTTL)
+	s.cacheSetLocked("otp:magic:"+magicTok, email, emailOTPTTL)
+	s.clearCodeVerifyFailuresLocked("otp", email)
 	magicURL := strings.TrimRight(s.getIssuer(r), "/") + "/?magic_token=" + url.QueryEscape(magicTok)
 	s.mu.Unlock()
 
-	if smtpConfigured {
-		go func(cfg auth.SMTPConfig, recipient, c, link string) {
-			if _, err := auth.SendEmailOTPWithConfig(cfg, recipient, c, link, 5); err != nil {
-				log.Printf("[WARN] email OTP SMTP delivery failed for %s: %v", recipient, err)
-			}
-		}(smtpCfg, email, code, magicURL)
-	}
+	go func(cfg auth.SMTPConfig, recipient, c, link string) {
+		if _, err := auth.SendEmailOTPWithConfig(cfg, recipient, c, link, int(emailOTPTTL.Minutes())); err != nil {
+			log.Printf("[WARN] email OTP SMTP delivery failed for %s: %v", recipient, err)
+		}
+	}(smtpCfg, email, code, magicURL)
 
 	writeJSON(w, http.StatusOK, map[string]any{
 		"sent":         true,
 		"email":        email,
-		"expiresInSec": 300,
+		"expiresInSec": int(emailOTPTTL.Seconds()),
+		"cooldownSec":  int(emailSendCooldown.Seconds()),
 		"cacheBackend": mode,
 	})
 }
@@ -2321,37 +2380,79 @@ func (s *appServer) handleVerifyEmailOTP(w http.ResponseWriter, r *http.Request)
 		MagicToken string `json:"magicToken"`
 		ClientID   string `json:"clientId"`
 	}
-	_ = json.NewDecoder(r.Body).Decode(&body)
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]any{"error": "invalid_json", "message": "Invalid JSON payload."})
+		return
+	}
 
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
+	if allowed, retrySec := s.checkEmailVerifyIPRateLimitLocked(r); !allowed {
+		writeJSON(w, http.StatusTooManyRequests, map[string]any{
+			"error":         "rate_limited",
+			"retryAfterSec": retrySec,
+			"message":       fmt.Sprintf("Too many verification attempts. Please wait %ds.", retrySec),
+		})
+		return
+	}
+
 	var verifiedEmail string
-	if body.MagicToken != "" {
-		found, ok := s.cacheGetLocked("otp:magic:" + strings.TrimSpace(body.MagicToken))
+	if strings.TrimSpace(body.MagicToken) != "" {
+		tok := strings.TrimSpace(body.MagicToken)
+		found, ok := s.cacheGetLocked("otp:magic:" + tok)
 		if !ok {
 			writeJSON(w, http.StatusUnauthorized, map[string]any{"error": "invalid_magic_link", "message": "Magic link expired or already consumed"})
 			return
 		}
 		verifiedEmail = found
-		s.cacheDeleteLocked("otp:magic:" + strings.TrimSpace(body.MagicToken))
+		s.cacheDeleteLocked("otp:magic:" + tok)
 		s.cacheDeleteLocked("otp:email:" + found)
+		s.clearCodeVerifyFailuresLocked("otp", found)
 	} else {
 		email := strings.ToLower(strings.TrimSpace(body.Email))
+		code := strings.TrimSpace(body.Code)
+		if !isValidEmailAddr(email) || !sixDigitVerifyCodeRe.MatchString(code) {
+			writeJSON(w, http.StatusBadRequest, map[string]any{"error": "invalid_otp", "message": "Please provide your email and the 6-digit verification code."})
+			return
+		}
 		raw, ok := s.cacheGetLocked("otp:email:" + email)
 		if !ok {
 			writeJSON(w, http.StatusUnauthorized, map[string]any{"error": "expired_otp", "message": "OTP expired or not requested"})
 			return
 		}
-		var saved map[string]string
-		_ = json.Unmarshal([]byte(raw), &saved)
-		if saved["code"] != strings.TrimSpace(body.Code) {
-			writeJSON(w, http.StatusUnauthorized, map[string]any{"error": "invalid_otp", "message": "Incorrect 6-digit verification code"})
+		var saved emailOTPRecord
+		if err := json.Unmarshal([]byte(raw), &saved); err != nil {
+			s.cacheDeleteLocked("otp:email:" + email)
+			writeJSON(w, http.StatusUnauthorized, map[string]any{"error": "expired_otp", "message": "OTP expired or not requested"})
+			return
+		}
+		if subtle.ConstantTimeCompare([]byte(saved.Code), []byte(code)) != 1 {
+			locked, remaining := s.recordCodeVerifyFailureLocked("otp", email, emailOTPTTL)
+			if locked {
+				s.cacheDeleteLocked("otp:email:" + email)
+				if saved.MagicToken != "" {
+					s.cacheDeleteLocked("otp:magic:" + saved.MagicToken)
+				}
+				writeJSON(w, http.StatusTooManyRequests, map[string]any{
+					"error":   "otp_attempts_exceeded",
+					"message": "Too many incorrect codes. This OTP has been invalidated — please request a new one.",
+				})
+				return
+			}
+			writeJSON(w, http.StatusUnauthorized, map[string]any{
+				"error":             "invalid_otp",
+				"remainingAttempts": remaining,
+				"message":           fmt.Sprintf("Incorrect 6-digit verification code (%d attempts remaining).", remaining),
+			})
 			return
 		}
 		verifiedEmail = email
 		s.cacheDeleteLocked("otp:email:" + email)
-		s.cacheDeleteLocked("otp:magic:" + saved["magicToken"])
+		if saved.MagicToken != "" {
+			s.cacheDeleteLocked("otp:magic:" + saved.MagicToken)
+		}
+		s.clearCodeVerifyFailuresLocked("otp", email)
 	}
 
 	// Completing an Email OTP / Magic Link proves inbox ownership, so mark existing unverified user as verified.
@@ -2365,7 +2466,7 @@ func (s *appServer) handleVerifyEmailOTP(w http.ResponseWriter, r *http.Request)
 
 	label := "Email OTP (Passwordless)"
 	method := "email_otp"
-	if body.MagicToken != "" {
+	if strings.TrimSpace(body.MagicToken) != "" {
 		label = "Magic Link (Passwordless)"
 		method = "magic_link"
 	}
@@ -3826,13 +3927,21 @@ func (s *appServer) handleDeleteWebhook(w http.ResponseWriter, r *http.Request) 
 	writeJSON(w, http.StatusNotFound, map[string]any{"error": "not_found"})
 }
 
-func (s *appServer) handleGetPolicy(w http.ResponseWriter, _ *http.Request) {
+func (s *appServer) handleGetPublicPolicy(w http.ResponseWriter, _ *http.Request) {
 	s.mu.RLock()
 	policy := s.policy
 	policy.SessionTtlHours = s.globalSessionTtlHoursLocked()
 	_, _, smtpConfigured := s.resolveEffectiveSMTPConfigLocked()
 	s.mu.RUnlock()
 	writeJSON(w, http.StatusOK, map[string]any{"policy": policy, "smtpConfigured": smtpConfigured})
+}
+
+func (s *appServer) handleGetAdminPolicy(w http.ResponseWriter, _ *http.Request) {
+	s.mu.RLock()
+	dto := s.buildAdminPolicyDTOLocked()
+	_, _, smtpConfigured := s.resolveEffectiveSMTPConfigLocked()
+	s.mu.RUnlock()
+	writeJSON(w, http.StatusOK, map[string]any{"policy": dto, "smtpConfigured": smtpConfigured})
 }
 
 func (s *appServer) handleUpdatePolicy(w http.ResponseWriter, r *http.Request) {
@@ -3846,12 +3955,41 @@ func (s *appServer) handleUpdatePolicy(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadRequest, map[string]any{"error": "invalid_json"})
 		return
 	}
+	var secretPayload struct {
+		CaptchaSecretKey   string `json:"captchaSecretKey"`
+		ClearCaptchaSecret bool   `json:"clearCaptchaSecret"`
+	}
+	_ = json.Unmarshal(rawBytes, &secretPayload)
+
 	var rawMap map[string]any
 	_ = json.Unmarshal(rawBytes, &rawMap)
 
 	s.mu.Lock()
 	if _, hasReqVerify := rawMap["requireEmailVerification"]; !hasReqVerify {
 		next.RequireEmailVerification = s.policy.RequireEmailVerification
+	}
+	switch strings.ToLower(strings.TrimSpace(next.CaptchaProvider)) {
+	case "none", "turnstile", "hcaptcha":
+		next.CaptchaProvider = strings.ToLower(strings.TrimSpace(next.CaptchaProvider))
+	default:
+		next.CaptchaProvider = s.policy.CaptchaProvider
+		if next.CaptchaProvider == "" {
+			next.CaptchaProvider = "none"
+		}
+	}
+	next.CaptchaSiteKey = strings.TrimSpace(next.CaptchaSiteKey)
+	if len(next.CaptchaSiteKey) > 256 {
+		next.CaptchaSiteKey = next.CaptchaSiteKey[:256]
+	}
+	if next.IpRateLimitPerMin < 5 {
+		next.IpRateLimitPerMin = 5
+	} else if next.IpRateLimitPerMin > 1000 {
+		next.IpRateLimitPerMin = 1000
+	}
+	if next.LockoutThreshold < 2 {
+		next.LockoutThreshold = 2
+	} else if next.LockoutThreshold > 10 {
+		next.LockoutThreshold = 10
 	}
 	if next.SessionTtlHours <= 0 {
 		next.SessionTtlHours = s.globalSessionTtlHoursLocked()
@@ -3860,8 +3998,26 @@ func (s *appServer) handleUpdatePolicy(w http.ResponseWriter, r *http.Request) {
 	}
 	s.policy = next
 	s.persistPolicyLocked()
+
+	if secretPayload.ClearCaptchaSecret {
+		s.captchaSecretEnc = ""
+		s.persistCaptchaSecretLocked()
+	} else if trimmedSecret := strings.TrimSpace(secretPayload.CaptchaSecretKey); trimmedSecret != "" {
+		if len(trimmedSecret) > 512 {
+			trimmedSecret = trimmedSecret[:512]
+		}
+		enc, encErr := s.keys.EncryptSecret(trimmedSecret)
+		if encErr != nil {
+			s.mu.Unlock()
+			writeJSON(w, http.StatusInternalServerError, map[string]any{"error": "encrypt_failed", "message": "Failed to encrypt CAPTCHA secret key."})
+			return
+		}
+		s.captchaSecretEnc = enc
+		s.persistCaptchaSecretLocked()
+	}
+	dto := s.buildAdminPolicyDTOLocked()
 	s.mu.Unlock()
-	writeJSON(w, http.StatusOK, map[string]any{"policy": next})
+	writeJSON(w, http.StatusOK, map[string]any{"policy": dto})
 }
 
 func (s *appServer) handleTestBruteForce(w http.ResponseWriter, r *http.Request) {

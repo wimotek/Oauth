@@ -151,9 +151,11 @@ func (s *appServer) issueEmailVerificationChallengeLocked(
 // POST /api/auth/register — Self-service end-user registration with mandatory email verification when enabled.
 func (s *appServer) handleRegister(w http.ResponseWriter, r *http.Request) {
 	var body struct {
-		Email       string `json:"email"`
-		Password    string `json:"password"`
-		DisplayName string `json:"displayName"`
+		Email           string `json:"email"`
+		Password        string `json:"password"`
+		DisplayName     string `json:"displayName"`
+		CaptchaVerified bool   `json:"captchaVerified"`
+		CaptchaToken    string `json:"captchaToken"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]any{"error": "invalid_json", "message": "Invalid JSON payload."})
@@ -170,7 +172,9 @@ func (s *appServer) handleRegister(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Phase 1: check policy, rate limit, and existing email before Argon2id CPU work.
+	clientIP := extractClientIP(r)
+
+	// Phase 1: check policy, rate limit, CAPTCHA, and existing email before Argon2id CPU work.
 	s.mu.Lock()
 	if !s.policy.EnablePasswordArgon2id {
 		s.mu.Unlock()
@@ -182,7 +186,7 @@ func (s *appServer) handleRegister(w http.ResponseWriter, r *http.Request) {
 			s.mu.Unlock()
 			writeJSON(w, http.StatusServiceUnavailable, map[string]any{
 				"error":   "smtp_not_configured",
-				"message": "SMTP mail server is not configured. Please configure and enable SMTP in Security Policy before registering new accounts.",
+				"message": "SMTP mail server is not configured. Please configure and enable SMTP in Risk Control & SMTP before registering new accounts.",
 			})
 			return
 		}
@@ -196,10 +200,31 @@ func (s *appServer) handleRegister(w http.ResponseWriter, r *http.Request) {
 		})
 		return
 	}
+	captchaProvider := s.policy.CaptchaProvider
+	captchaSecret := s.decryptCaptchaSecretLocked()
+	s.mu.Unlock()
+
+	if ok, msg := s.verifyCaptchaSubmission(r.Context(), captchaProvider, body.CaptchaVerified, body.CaptchaToken, captchaSecret, clientIP); !ok {
+		writeJSON(w, http.StatusBadRequest, map[string]any{"error": "captcha_required", "message": msg})
+		return
+	}
+
+	s.mu.Lock()
 	for _, u := range s.users {
 		if strings.EqualFold(u.Email, normEmail) {
 			s.mu.Unlock()
 			writeJSON(w, http.StatusConflict, map[string]any{"error": "email_exists", "message": "An account with this email already exists. Please sign in instead."})
+			return
+		}
+	}
+	if s.policy.RequireEmailVerification {
+		if allowed, reason, retrySec := s.checkEmailSendQuotaLocked("email_verify", normEmail, clientIP); !allowed {
+			s.mu.Unlock()
+			writeJSON(w, http.StatusTooManyRequests, map[string]any{
+				"error":         reason,
+				"retryAfterSec": retrySec,
+				"message":       emailQuotaErrorMessage(reason, retrySec, "verification email"),
+			})
 			return
 		}
 	}
@@ -237,7 +262,7 @@ func (s *appServer) handleRegister(w http.ResponseWriter, r *http.Request) {
 		if _, _, smtpConfigured := s.resolveEffectiveSMTPConfigLocked(); !smtpConfigured {
 			writeJSON(w, http.StatusServiceUnavailable, map[string]any{
 				"error":   "smtp_not_configured",
-				"message": "SMTP mail server is not configured. Please configure and enable SMTP in Security Policy before registering new accounts.",
+				"message": "SMTP mail server is not configured. Please configure and enable SMTP in Risk Control & SMTP before registering new accounts.",
 			})
 			return
 		}
@@ -264,6 +289,7 @@ func (s *appServer) handleRegister(w http.ResponseWriter, r *http.Request) {
 	s.persistUserAllowedMethodsLocked()
 
 	if requireVerify {
+		s.recordEmailSentLocked("email_verify", normEmail, clientIP)
 		s.issueEmailVerificationChallengeLocked(r, newUser, true)
 		writeJSON(w, http.StatusCreated, map[string]any{
 			"ok":                        true,
@@ -326,10 +352,21 @@ func (s *appServer) handleSendEmailVerification(w http.ResponseWriter, r *http.R
 	if _, _, smtpConfigured := s.resolveEffectiveSMTPConfigLocked(); !smtpConfigured {
 		writeJSON(w, http.StatusServiceUnavailable, map[string]any{
 			"error":   "smtp_not_configured",
-			"message": "SMTP mail server is not configured. Please configure and enable SMTP in Security Policy first.",
+			"message": "SMTP mail server is not configured. Please configure and enable SMTP in Risk Control & SMTP first.",
 		})
 		return
 	}
+
+	clientIP := extractClientIP(r)
+	if allowed, reason, retrySec := s.checkEmailSendQuotaLocked("email_verify", normEmail, clientIP); !allowed {
+		writeJSON(w, http.StatusTooManyRequests, map[string]any{
+			"error":         reason,
+			"retryAfterSec": retrySec,
+			"message":       emailQuotaErrorMessage(reason, retrySec, "verification email"),
+		})
+		return
+	}
+	s.recordEmailSentLocked("email_verify", normEmail, clientIP)
 
 	matchedIdx := -1
 	for i := range s.users {
@@ -354,7 +391,7 @@ func (s *appServer) handleSendEmailVerification(w http.ResponseWriter, r *http.R
 		return
 	}
 
-	retryAfterSec, rateLimited := s.issueEmailVerificationChallengeLocked(r, s.users[matchedIdx], false)
+	retryAfterSec, rateLimited := s.issueEmailVerificationChallengeLocked(r, s.users[matchedIdx], true)
 	if rateLimited {
 		writeJSON(w, http.StatusTooManyRequests, map[string]any{
 			"error":         "verification_cooldown",
@@ -552,7 +589,7 @@ func (s *appServer) handleAdminSendEmailVerification(w http.ResponseWriter, r *h
 	if _, _, smtpConfigured := s.resolveEffectiveSMTPConfigLocked(); !smtpConfigured {
 		writeJSON(w, http.StatusServiceUnavailable, map[string]any{
 			"error":   "smtp_not_configured",
-			"message": "SMTP mail server is not configured. Please configure and enable SMTP in Security Policy before sending verification emails.",
+			"message": "SMTP mail server is not configured. Please configure and enable SMTP in Risk Control & SMTP before sending verification emails.",
 		})
 		return
 	}
@@ -634,7 +671,7 @@ func (s *appServer) handleRequestEmailChange(w http.ResponseWriter, r *http.Requ
 	if !smtpConfigured {
 		writeJSON(w, http.StatusServiceUnavailable, map[string]any{
 			"error":   "smtp_not_configured",
-			"message": "SMTP mail server is not configured. Please configure and enable SMTP in Security Policy before changing your email.",
+			"message": "SMTP mail server is not configured. Please configure and enable SMTP in Risk Control & SMTP before changing your email.",
 		})
 		return
 	}

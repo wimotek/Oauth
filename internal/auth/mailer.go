@@ -236,6 +236,45 @@ func SendEmailChangeVerificationWithConfig(cfg SMTPConfig, newEmail, displayName
 	return true, nil
 }
 
+// SendPasswordResetEmailWithConfig sends a 6-digit password reset verification code via SMTP.
+// Returns (false, nil) when cfg is not configured.
+func SendPasswordResetEmailWithConfig(cfg SMTPConfig, toEmail, code string, expiresMinutes int) (bool, error) {
+	if !cfg.IsConfigured() {
+		return false, nil
+	}
+
+	recipient := sanitizeSMTPHeader(toEmail)
+	if recipient == "" || !strings.Contains(recipient, "@") {
+		return false, errors.New("invalid recipient email address")
+	}
+	fromHeader, fromAddr, err := buildFromHeader(cfg)
+	if err != nil {
+		return false, err
+	}
+	if expiresMinutes <= 0 {
+		expiresMinutes = 10
+	}
+
+	subject := "Password reset code / 密码重置验证码"
+	body := fmt.Sprintf(
+		"We received a request to reset your account password.\r\n\r\n"+
+			"Your 6-digit password reset code is: %s\r\n"+
+			"This code expires in %d minutes.\r\n\r\n"+
+			"----------------------------------------\r\n"+
+			"我们收到了您的密码重置请求。\r\n\r\n"+
+			"您的 6 位密码重置验证码为：%s（%d 分钟内有效）。\r\n\r\n"+
+			"If you did not request a password reset, please ignore this email.\r\n",
+		code, expiresMinutes,
+		code, expiresMinutes,
+	)
+
+	msg := buildPlainTextMIME(fromHeader, recipient, subject, body)
+	if err := sendSMTPMessage(cfg, fromAddr, recipient, []byte(msg)); err != nil {
+		return false, err
+	}
+	return true, nil
+}
+
 // SendTestEmail verifies the SMTP connection and delivers a diagnostic test email to toEmail.
 func SendTestEmail(cfg SMTPConfig, toEmail, issuerURL string) error {
 	if !cfg.IsConfigured() {

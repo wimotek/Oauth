@@ -78,6 +78,8 @@ export interface TranslationSchema {
   navConnectors: string;
   navUsers: string;
   navSecurity: string;
+  navRiskMail: string;
+  navMcpApi: string;
   navLoginLab: string;
   navSdks: string;
   tabPassword: string;
@@ -90,6 +92,10 @@ export interface TranslationSchema {
   usersSubtitle: string;
   securityTitle: string;
   securitySubtitle: string;
+  riskMailTitle: string;
+  riskMailSubtitle: string;
+  mcpApiTitle: string;
+  mcpApiSubtitle: string;
   signOut: string;
   setupWizardTitle: string;
   setupWizardSubtitle: string;
@@ -153,7 +159,9 @@ export const TRANSLATIONS: Record<Locale, TranslationSchema> = {
     navApplications: '业务应用',
     navConnectors: '社会化登录',
     navUsers: '终端用户目录',
-    navSecurity: '认证与风控策略',
+    navSecurity: '认证策略',
+    navRiskMail: '风控与邮件服务',
+    navMcpApi: 'MCP API',
     navLoginLab: '托管登录页调试',
     navSdks: '文档中心',
     tabPassword: '邮箱密码',
@@ -164,8 +172,12 @@ export const TRANSLATIONS: Record<Locale, TranslationSchema> = {
     platformUsersSubtitle: '独立管理登录本 OAuth 控制台的租户/开发者账号、等级配额与权限隔离；与集成网站的终端用户目录完全物理隔离。',
     usersTitle: '集成网站终端用户目录 (Identity Directory)',
     usersSubtitle: '仅面向通过 OAuth 登录下游业务网站的终端用户（users / user_identities），支持 JIT 账号同步、多渠道绑定与封禁 Webhook 踢人；不可登录本控制台。',
-    securityTitle: '现代认证方式与隐形风控',
-    securitySubtitle: '统一配置 Argon2id、邮箱 OTP/魔法链接、TOTP 2FA、Passkeys（WebAuthn）、RFC 8628 设备码及 IP 限流/指数退避/Turnstile 人机验证。',
+    securityTitle: '认证方式与会话策略',
+    securitySubtitle: '统一配置登录认证方式开关（Argon2id、邮箱 OTP、TOTP 2FA 全局策略、Passkeys、设备码、JIT 关联）与全局默认会话有效期。',
+    riskMailTitle: '风控人机验证与邮件服务',
+    riskMailSubtitle: '集中管理 Cloudflare Turnstile / hCaptcha 隐形人机验证（Site Key & Secret Key）以及 SMTP 邮件服务器配置。',
+    mcpApiTitle: 'MCP API 与管理令牌',
+    mcpApiSubtitle: '管理个人访问令牌（PAT）并通过标准 Model Context Protocol (JSON-RPC 2.0) 安全接入外部 AI 工具或自动化脚本。',
     signOut: '退出登录',
     setupWizardTitle: '首次运行安装向导',
     setupWizardSubtitle: '配置数据库引擎、缓存降级策略与管理员账号，完成后将自动锁定防重复初始化。',
@@ -227,7 +239,9 @@ export const TRANSLATIONS: Record<Locale, TranslationSchema> = {
     navApplications: '業務應用',
     navConnectors: '社群登入源',
     navUsers: '終端使用者目錄',
-    navSecurity: '認證與風控策略',
+    navSecurity: '認證策略',
+    navRiskMail: '風控與郵件服務',
+    navMcpApi: 'MCP API',
     navLoginLab: '託管登入頁除錯',
     navSdks: '文件中心',
     tabPassword: '信箱密碼',
@@ -238,8 +252,12 @@ export const TRANSLATIONS: Record<Locale, TranslationSchema> = {
     platformUsersSubtitle: '獨立管理登入本 OAuth 控制台的租戶/開發者帳號、等級配額與權限隔離；與整合網站的終端使用者目錄完全隔離。',
     usersTitle: '整合網站終端使用者目錄 (Identity Directory)',
     usersSubtitle: '專供透過 OAuth 登入下游業務網站的終端使用者（users / user_identities），支援 JIT 同步、已驗證信箱綁定與封禁 Webhook；不可登入本控制台。',
-    securityTitle: '現代認證方式與隱形風控',
-    securitySubtitle: '管理 Argon2id、信箱 OTP/魔法連結、TOTP 2FA、Passkeys（WebAuthn）、RFC 8628 裝置碼與 IP 限流/指數退避/Turnstile 驗證。',
+    securityTitle: '認證方式與工作階段策略',
+    securitySubtitle: '管理登入認證方式開關（Argon2id、信箱 OTP、TOTP 2FA 全域策略、Passkeys、裝置碼、JIT 關聯）與全域預設工作階段效期。',
+    riskMailTitle: '風控人機驗證與郵件服務',
+    riskMailSubtitle: '集中管理 Cloudflare Turnstile / hCaptcha 隱形人機驗證（Site Key & Secret Key）以及 SMTP 郵件伺服器設定。',
+    mcpApiTitle: 'MCP API 與管理權杖',
+    mcpApiSubtitle: '管理個人存取權杖（PAT）並透過標準 Model Context Protocol (JSON-RPC 2.0) 安全串接外部 AI 工具或自動化腳本。',
     signOut: '登出系統',
     setupWizardTitle: '首次啟動安裝精靈',
     setupWizardSubtitle: '設定資料庫引擎、快取降級策略與管理員帳號，完成後自動鎖定避免重複初始化。',
@@ -301,7 +319,9 @@ export const TRANSLATIONS: Record<Locale, TranslationSchema> = {
     navApplications: 'Applications',
     navConnectors: 'Social Connectors',
     navUsers: 'End-User Directory',
-    navSecurity: 'Auth & Risk Policy',
+    navSecurity: 'Auth Policy',
+    navRiskMail: 'Risk Control & SMTP',
+    navMcpApi: 'MCP API',
     navLoginLab: 'Hosted Login Lab',
     navSdks: 'Docs Center',
     tabPassword: 'Password',
@@ -312,8 +332,12 @@ export const TRANSLATIONS: Record<Locale, TranslationSchema> = {
     platformUsersSubtitle: 'Manage OAuth Console developer/tenant accounts, tier-based application quotas, and strict workspace isolation — completely separated from integrated website end-users.',
     usersTitle: 'Integrated Website End-User Directory',
     usersSubtitle: 'End-user accounts (users & user_identities) that sign into downstream websites via OAuth/OIDC with JIT verified-email linking and ban webhooks. Never granted console access.',
-    securityTitle: 'Auth Methods & Invisible Risk Control',
-    securitySubtitle: 'Configure Argon2id, Email OTP / Magic Link, TOTP 2FA, Passkeys (WebAuthn), RFC 8628 Device Flow, IP rate limiting, and Turnstile / hCaptcha.',
+    securityTitle: 'Authentication Methods & Session Policy',
+    securitySubtitle: 'Manage sign-in factor toggles (Argon2id, Email OTP, global TOTP 2FA, Passkeys, Device Flow, JIT linking) and default session lifetime.',
+    riskMailTitle: 'Bot Protection & SMTP Mail Server',
+    riskMailSubtitle: 'Configure invisible bot protection (Cloudflare Turnstile / hCaptcha Site Key & Secret Key) and SMTP mail delivery in one place.',
+    mcpApiTitle: 'MCP API & Access Tokens',
+    mcpApiSubtitle: 'Manage personal access tokens (PAT) and connect external AI agents or automation via standard Model Context Protocol (JSON-RPC 2.0).',
     signOut: 'Sign Out',
     setupWizardTitle: 'First-Run Setup Wizard',
     setupWizardSubtitle: 'Configure database mode, resilient cache failover, Issuer URL, and super-admin credentials.',
@@ -375,7 +399,9 @@ export const TRANSLATIONS: Record<Locale, TranslationSchema> = {
     navApplications: '業務アプリ',
     navConnectors: 'ソーシャル連携',
     navUsers: 'エンドユーザー基盤',
-    navSecurity: '認証方式とリスク制御',
+    navSecurity: '認証ポリシー',
+    navRiskMail: 'リスク制御とメール設定',
+    navMcpApi: 'MCP API',
     navLoginLab: 'ログイン検証',
     navSdks: 'ドキュメント',
     tabPassword: 'パスワード',
@@ -386,8 +412,12 @@ export const TRANSLATIONS: Record<Locale, TranslationSchema> = {
     platformUsersSubtitle: '本 OAuth コンソールにログインする開発者アカウント・プラン別アプリ作成上限・権限分離を、連携サイトのエンドユーザーとは完全に分離して管理します。',
     usersTitle: '連携サイト エンドユーザーディレクトリ',
     usersSubtitle: 'OAuth 経由で連携サイトにログインするエンドユーザー専用（users / user_identities）。JIT 同期・BAN Webhook 通知に対応し、管理画面へのアクセス権はありません。',
-    securityTitle: '認証方式とリスク制御',
-    securitySubtitle: 'Argon2id、メール OTP/マジックリンク、TOTP 2FA、Passkeys、RFC 8628 デバイス認証、IP レート制限と Turnstile を一元管理。',
+    securityTitle: '認証方式とセッションポリシー',
+    securitySubtitle: 'Argon2id、メール OTP、TOTP 2FA グローバル方針、Passkeys、デバイス認証、JIT 自動連携とデフォルト有効期限を管理。',
+    riskMailTitle: 'Bot 対策と SMTP メール設定',
+    riskMailSubtitle: 'Cloudflare Turnstile / hCaptcha（Site Key・Secret Key）と SMTP メールサーバー設定を一元管理します。',
+    mcpApiTitle: 'MCP API と管理トークン',
+    mcpApiSubtitle: 'パーソナルアクセストークン（PAT）を発行し、Model Context Protocol (JSON-RPC 2.0) 経由で外部ツールと安全に連携します。',
     signOut: 'サインアウト',
     setupWizardTitle: '初回セットアップウィザード',
     setupWizardSubtitle: 'データベース方式、キャッシュ自動切替、発行者 URL、管理者アカウントを設定して初期化をロックします。',
@@ -449,7 +479,9 @@ export const TRANSLATIONS: Record<Locale, TranslationSchema> = {
     navApplications: 'Anwendungen',
     navConnectors: 'Anmeldeanbieter',
     navUsers: 'Endbenutzerverzeichnis',
-    navSecurity: 'Sicherheit & Risiko',
+    navSecurity: 'Authentifizierung',
+    navRiskMail: 'Risikokontrolle & SMTP',
+    navMcpApi: 'MCP API',
     navLoginLab: 'Anmeldevorschau',
     navSdks: 'Dokumentation',
     tabPassword: 'Passwort',
@@ -460,8 +492,12 @@ export const TRANSLATIONS: Record<Locale, TranslationSchema> = {
     platformUsersSubtitle: 'Verwalten Sie Entwicklerkonten, tarifabhängige App-Kontingente und strikte Mandantenisolation getrennt vom Endbenutzerverzeichnis integrierter Websites.',
     usersTitle: 'Endbenutzerverzeichnis integrierter Websites',
     usersSubtitle: 'Endbenutzerkonten (users / user_identities), die sich per OAuth bei nachgelagerten Websites anmelden — strikt getrennt vom Konsolenzugang.',
-    securityTitle: 'Moderne Authentifizierung & Risikokontrolle',
-    securitySubtitle: 'Verwalten Sie Argon2id, E-Mail-OTP/Magic Link, TOTP 2FA, Passkeys (WebAuthn), RFC 8628 Device Flow, IP-Limits und Turnstile/hCaptcha.',
+    securityTitle: 'Authentifizierungsmethoden & Sitzungsdauer',
+    securitySubtitle: 'Verwalten Sie Anmeldefaktoren (Argon2id, E-Mail-OTP, globales TOTP 2FA, Passkeys, Gerätecode, JIT-Verknüpfung) und die Standard-Sitzungsdauer.',
+    riskMailTitle: 'Bot-Schutz & SMTP-Mailserver',
+    riskMailSubtitle: 'Konfigurieren Sie Cloudflare Turnstile / hCaptcha (Site Key & Secret Key) sowie den SMTP-Mailserver zentral an einem Ort.',
+    mcpApiTitle: 'MCP API & Zugriffstoken',
+    mcpApiSubtitle: 'Verwalten Sie persönliche Zugriffstoken (PAT) für die sichere Anbindung externer KI-Agenten über Model Context Protocol (JSON-RPC 2.0).',
     signOut: 'Abmelden',
     setupWizardTitle: 'Ersteinrichtungsassistent',
     setupWizardSubtitle: 'Datenbankmodus, ausfallsicheren Cache, Issuer-Adresse und Administratorkonto sicher konfigurieren.',

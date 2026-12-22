@@ -15,10 +15,13 @@ import {
   X,
   Loader2,
   Mail,
+  Bot,
+  Cpu,
 } from 'lucide-react';
 import type {
   AppQuotaStatus,
   AuthPolicyConfig,
+  AuthPolicyUpdatePayload,
   AuthUser,
   DbDriver,
   IdentityProviderType,
@@ -55,6 +58,8 @@ type ConsoleTab =
   | 'connectors'
   | 'users'
   | 'security'
+  | 'risk_mail'
+  | 'mcp_api'
   | 'login_lab'
   | 'sdks';
 
@@ -68,6 +73,10 @@ const loadIdentityDirectoryView = () =>
   import('./components/IdentityDirectoryView').then((m) => ({ default: m.IdentityDirectoryView }));
 const loadSecurityPolicyView = () =>
   import('./components/SecurityPolicyView').then((m) => ({ default: m.SecurityPolicyView }));
+const loadRiskAndMailView = () =>
+  import('./components/RiskAndMailView').then((m) => ({ default: m.RiskAndMailView }));
+const loadMcpApiView = () =>
+  import('./components/McpApiView').then((m) => ({ default: m.McpApiView }));
 const loadLoginLabView = () => import('./components/LoginLabView').then((m) => ({ default: m.LoginLabView }));
 const loadSdkDocsView = () => import('./components/SdkDocsView').then((m) => ({ default: m.SdkDocsView }));
 
@@ -78,6 +87,8 @@ const consoleTabPreloader = createTabPreloader<ConsoleTab>({
   connectors: loadConnectorsView,
   users: loadIdentityDirectoryView,
   security: loadSecurityPolicyView,
+  risk_mail: loadRiskAndMailView,
+  mcp_api: loadMcpApiView,
   login_lab: loadLoginLabView,
   sdks: loadSdkDocsView,
 });
@@ -92,6 +103,8 @@ const ApplicationsView = lazy(loadApplicationsView);
 const ConnectorsView = lazy(loadConnectorsView);
 const IdentityDirectoryView = lazy(loadIdentityDirectoryView);
 const SecurityPolicyView = lazy(loadSecurityPolicyView);
+const RiskAndMailView = lazy(loadRiskAndMailView);
+const McpApiView = lazy(loadMcpApiView);
 const LoginLabView = lazy(loadLoginLabView);
 const SdkDocsView = lazy(loadSdkDocsView);
 
@@ -308,6 +321,8 @@ export default function App() {
       'connectors',
       'users',
       'security',
+      'risk_mail',
+      'mcp_api',
       'login_lab',
       'sdks',
     ];
@@ -1494,7 +1509,7 @@ export default function App() {
     }
   }
 
-  async function handleSavePolicy(next: AuthPolicyConfig) {
+  async function handleSavePolicy(next: AuthPolicyUpdatePayload) {
     const res = await authFetch('/api/security/policy', {
       method: 'PUT',
       headers: { 'Content-Type': 'application/json' },
@@ -1725,6 +1740,8 @@ export default function App() {
     { id: 'connectors', label: t.navConnectors, icon: Share2 },
     { id: 'users', label: t.navUsers, icon: Users },
     { id: 'security', label: t.navSecurity, icon: ShieldCheck },
+    { id: 'risk_mail', label: t.navRiskMail, icon: Bot },
+    { id: 'mcp_api', label: t.navMcpApi, icon: Cpu },
     { id: 'login_lab', label: t.navLoginLab, icon: Fingerprint },
     { id: 'sdks', label: t.navSdks, icon: BookOpen },
   ];
@@ -2089,10 +2106,29 @@ export default function App() {
                       <SecurityPolicyView
                         locale={locale}
                         policy={authPolicy}
+                        onSavePolicy={handleSavePolicy}
+                      />
+                    </KeepAlivePane>
+                  )}
+
+                  {isSuperAdmin && visitedTabs.has('risk_mail') && (
+                    <KeepAlivePane active={effectiveActiveTab === 'risk_mail'}>
+                      <RiskAndMailView
+                        locale={locale}
+                        policy={authPolicy}
                         sessionToken={sessionToken}
-                        issuerUrl={effectiveIssuerUrl}
                         onSavePolicy={handleSavePolicy}
                         onSmtpStatusChange={setSmtpConfigured}
+                      />
+                    </KeepAlivePane>
+                  )}
+
+                  {isSuperAdmin && visitedTabs.has('mcp_api') && (
+                    <KeepAlivePane active={effectiveActiveTab === 'mcp_api'}>
+                      <McpApiView
+                        locale={locale}
+                        sessionToken={sessionToken}
+                        issuerUrl={effectiveIssuerUrl}
                       />
                     </KeepAlivePane>
                   )}
@@ -2146,7 +2182,7 @@ export default function App() {
         smtpConfigured={smtpConfigured}
         isAdmin={isSuperAdmin}
         onClose={() => setEmailChangeModalOpen(false)}
-        onNavigateToSmtp={() => handleSelectTab('security')}
+        onNavigateToSmtp={() => handleSelectTab('risk_mail')}
         onEmailUpdated={(updatedUser) => {
           setUser((prev) => (prev ? { ...prev, email: updatedUser.email, emailVerified: true } : updatedUser));
           if (sessionToken) {

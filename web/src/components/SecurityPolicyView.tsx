@@ -1,13 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
-import {
-  ShieldCheck,
-  QrCode,
-  Lock,
-  Activity,
-  Bot,
-  Clock,
-} from 'lucide-react';
-import type { AuthPolicyConfig, CaptchaProvider, Locale } from '../types';
+import { ShieldCheck, Clock } from 'lucide-react';
+import type { AuthPolicyConfig, Locale } from '../types';
 import { TRANSLATIONS } from '../lib/i18n';
 import { toast } from '../lib/toast';
 import {
@@ -18,26 +11,17 @@ import {
   formatSessionTtlHours,
   sanitizeGlobalSessionTtlHours,
 } from '../lib/sessionTtl';
-import { TotpEnrollModal, type TotpEnrollDraft } from './QrCodeSvg';
-import { AdminApiTokensSection } from './AdminApiTokensSection';
-import { SmtpConfigSection } from './SmtpConfigSection';
 
 interface SecurityPolicyViewProps {
   locale: Locale;
   policy: AuthPolicyConfig;
-  sessionToken: string;
-  issuerUrl?: string;
   onSavePolicy: (next: AuthPolicyConfig) => Promise<void>;
-  onSmtpStatusChange?: (configured: boolean) => void;
 }
 
 export function SecurityPolicyView({
   locale,
   policy,
-  sessionToken,
-  issuerUrl,
   onSavePolicy,
-  onSmtpStatusChange,
 }: SecurityPolicyViewProps) {
   const t = TRANSLATIONS[locale];
   const [draft, setDraft] = useState<AuthPolicyConfig>(policy);
@@ -68,7 +52,7 @@ export function SecurityPolicyView({
         );
       }
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : isZh ? '保存安全策略失败' : 'Failed to save security policy');
+      toast.error(err instanceof Error ? err.message : isZh ? '保存认证策略失败' : 'Failed to save security policy');
     } finally {
       pendingSavesRef.current = Math.max(0, pendingSavesRef.current - 1);
       if (pendingSavesRef.current === 0) {
@@ -77,13 +61,7 @@ export function SecurityPolicyView({
     }
   }
 
-  // Live TOTP 2FA Modal Enrollment State
-  const [totpEnroll, setTotpEnroll] = useState<TotpEnrollDraft | null>(null);
-  const [totpBusy, setTotpBusy] = useState(false);
-  const [totpError, setTotpError] = useState<string | null>(null);
-  const [totpVerifiedCodes, setTotpVerifiedCodes] = useState<string[] | null>(null);
-
-  async function handleSave(e: React.FormEvent) {
+  async function handleSaveSessionTtl(e: React.FormEvent) {
     e.preventDefault();
     const normalizedPolicy: AuthPolicyConfig = {
       ...draft,
@@ -94,104 +72,13 @@ export function SecurityPolicyView({
     setSaving(true);
     try {
       await onSavePolicy(normalizedPolicy);
-      toast.success(isZh ? '安全策略与风控参数已保存生效。' : 'Security policy saved and applied.');
+      toast.success(
+        isZh ? '全局默认登录态有效期已保存并生效。' : 'Global session lifetime saved and applied.'
+      );
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : isZh ? '保存安全策略失败' : 'Failed to save security policy');
+      toast.error(err instanceof Error ? err.message : isZh ? '保存会话有效期失败' : 'Failed to save session policy');
     } finally {
       setSaving(false);
-    }
-  }
-
-  function buildAuthHeaders(extra: Record<string, string> = {}): Record<string, string> {
-    const h: Record<string, string> = { 'X-Requested-With': 'XMLHttpRequest', ...extra };
-    if (sessionToken && sessionToken !== 'cookie_session') {
-      h.Authorization = `Bearer ${sessionToken}`;
-    }
-    return h;
-  }
-
-  async function handleStartTotpEnroll() {
-    if (!draft.enableTotp2fa) {
-      toast.warning(
-        isZh ? '管理员已在上方策略中全局禁用 TOTP 2FA。' : 'TOTP 2FA is disabled in Security Policy above.'
-      );
-      return;
-    }
-    setTotpError(null);
-    setTotpVerifiedCodes(null);
-    setTotpBusy(true);
-    try {
-      const res = await fetch('/api/auth/totp/enroll', {
-        method: 'POST',
-        credentials: 'include',
-        headers: buildAuthHeaders(),
-      });
-      const data = await res.json();
-      if (!res.ok) {
-        toast.error(data.message || 'Failed to start TOTP enrollment.');
-        return;
-      }
-      setTotpEnroll({
-        email: data.email || 'Admin Account',
-        secret: data.secret,
-        otpauthUri: data.otpauthUri,
-        recoveryCodes: Array.isArray(data.recoveryCodes) ? data.recoveryCodes : [],
-      });
-    } catch (err) {
-      toast.error(err instanceof Error ? err.message : 'Failed to start TOTP enrollment.');
-    } finally {
-      setTotpBusy(false);
-    }
-  }
-
-  async function handleVerifyTotpCode(code: string) {
-    setTotpBusy(true);
-    setTotpError(null);
-    try {
-      const res = await fetch('/api/auth/totp/verify', {
-        method: 'POST',
-        credentials: 'include',
-        headers: buildAuthHeaders({ 'Content-Type': 'application/json' }),
-        body: JSON.stringify({ code }),
-      });
-      const data = await res.json();
-      if (!res.ok || !data.ok) {
-        setTotpError(data.message || (isZh ? '验证码无效，请核对手机验证器。' : 'Invalid 6-digit code.'));
-        return;
-      }
-      setTotpVerifiedCodes(totpEnroll?.recoveryCodes || []);
-      toast.success(isZh ? 'TOTP 动态验证器已绑定生效。' : data.message || 'TOTP 2FA enabled.');
-    } finally {
-      setTotpBusy(false);
-    }
-  }
-
-  async function handleSimulateBruteForce() {
-    try {
-      const res = await fetch('/api/security/risk/test-bruteforce', {
-        method: 'POST',
-        credentials: 'include',
-        headers: buildAuthHeaders({ 'Content-Type': 'application/json' }),
-        body: JSON.stringify({ email: 'bruteforce-probe@acme-corp.com' }),
-      });
-      if (!res.ok) {
-        toast.error(isZh ? '模拟风控探测失败。' : 'Risk control probe failed.');
-        return;
-      }
-      const probe = (await res.json()) as {
-        attempts: number;
-        backoffSec: number;
-        locked: boolean;
-        cacheBackend: string;
-      };
-      const summary = `Attempts: ${probe.attempts} · Backoff: ${probe.backoffSec}s · ${probe.locked ? 'LOCKED' : 'Open'} (${probe.cacheBackend})`;
-      if (probe.locked) {
-        toast.warning(summary);
-      } else {
-        toast.info(summary);
-      }
-    } catch (err) {
-      toast.error(err instanceof Error ? err.message : 'Risk control probe failed.');
     }
   }
 
@@ -206,8 +93,8 @@ export function SecurityPolicyView({
       phase: 'Phase 1 Core',
       title: isZh ? '强制用户邮箱认证 (Email Verification)' : 'Require User Email Verification',
       desc: isZh
-        ? '默认开启。未完成邮箱验证的终端用户将被阻止登录或授权接入业务网站，需通过 6 位验证码或一次性认证链接完成验证（可在下方直接配置 SMTP 邮件服务器）。'
-        : 'Enabled by default. Unverified end-users must verify their email via a 6-digit code or single-use link before signing in or authorizing OAuth apps (configure SMTP below).',
+        ? '默认开启。未完成邮箱验证的终端用户将被阻止登录或授权接入业务网站，需通过 6 位验证码或一次性认证链接完成验证（请在「风控与邮件服务」菜单中配置 SMTP）。'
+        : 'Enabled by default. Unverified end-users must verify their email via a 6-digit code or single-use link before signing in or authorizing OAuth apps (configure SMTP in Risk Control & SMTP).',
     },
     {
       key: 'enablePasswordArgon2id',
@@ -225,7 +112,9 @@ export function SecurityPolicyView({
       key: 'enableTotp2fa',
       phase: 'Phase 1 Core',
       title: 'TOTP 2FA (RFC 6238 Authenticator + Recovery Codes)',
-      desc: 'Zero-cost MFA compatible with Microsoft/Google Authenticator & 1Password plus 8 single-use recovery codes.',
+      desc: isZh
+        ? '全局主开关。开启后用户可在各自账户安全设置中自行绑定 Google/Microsoft Authenticator 或 1Password。'
+        : 'Global policy switch. When enabled, individual accounts can enroll Google/Microsoft Authenticator or 1Password under their account settings.',
     },
     {
       key: 'enablePasskeysWebAuthn',
@@ -258,58 +147,58 @@ export function SecurityPolicyView({
         </p>
       </div>
 
-      {/* Auth Method Matrix + Risk Control Form */}
-      <form onSubmit={handleSave} className="space-y-6">
-        <section className="bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 rounded-xl divide-y divide-slate-100 dark:divide-slate-800 overflow-hidden">
-          <div className="px-6 py-4 flex items-center justify-between gap-4">
-            <div className="flex items-center gap-2">
-              <ShieldCheck className="w-4 h-4 text-indigo-600 dark:text-indigo-400" />
-              <h2 className="text-sm font-semibold text-slate-900 dark:text-white">
-                Authentication Methods &amp; Rollout Priority
-              </h2>
-            </div>
-            <span className="text-xs text-slate-500">
-              {isZh ? '开关切换即时生效于托管登录页' : 'Immediate effect on Hosted Login'}
-            </span>
+      {/* Auth Method Matrix */}
+      <section className="bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 rounded-xl divide-y divide-slate-100 dark:divide-slate-800 overflow-hidden">
+        <div className="px-6 py-4 flex items-center justify-between gap-4">
+          <div className="flex items-center gap-2">
+            <ShieldCheck className="w-4 h-4 text-indigo-600 dark:text-indigo-400" />
+            <h2 className="text-sm font-semibold text-slate-900 dark:text-white">
+              Authentication Methods &amp; Rollout Priority
+            </h2>
           </div>
+          <span className="text-xs text-slate-500">
+            {isZh ? '开关切换即时生效于托管登录页' : 'Immediate effect on Hosted Login'}
+          </span>
+        </div>
 
-          {toggleItems.map((item) => {
-            const checked =
-              item.key === 'requireEmailVerification'
-                ? draft.requireEmailVerification !== false
-                : Boolean(draft[item.key]);
-            return (
-              <div key={item.key} className="px-6 py-4 flex items-center justify-between gap-4">
-                <div className="min-w-0">
-                  <div className="flex items-center gap-2 flex-wrap">
-                    <span className="text-sm font-medium text-slate-900 dark:text-white">{item.title}</span>
-                    <span className="text-xs font-mono text-slate-400">· {item.phase}</span>
-                  </div>
-                  <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">{item.desc}</p>
+        {toggleItems.map((item) => {
+          const checked =
+            item.key === 'requireEmailVerification'
+              ? draft.requireEmailVerification !== false
+              : Boolean(draft[item.key]);
+          return (
+            <div key={item.key} className="px-6 py-4 flex items-center justify-between gap-4">
+              <div className="min-w-0">
+                <div className="flex items-center gap-2 flex-wrap">
+                  <span className="text-sm font-medium text-slate-900 dark:text-white">{item.title}</span>
+                  <span className="text-xs font-mono text-slate-400">· {item.phase}</span>
                 </div>
-
-                <button
-                  type="button"
-                  role="switch"
-                  aria-checked={checked}
-                  aria-label={item.title}
-                  onClick={() => void handleToggleSwitch(item.key, !checked)}
-                  className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors ${
-                    checked ? 'bg-indigo-600' : 'bg-slate-300 dark:bg-slate-700'
-                  }`}
-                >
-                  <span
-                    className={`inline-block h-4 w-4 transform rounded-full bg-white transition-transform ${
-                      checked ? 'translate-x-6' : 'translate-x-1'
-                    }`}
-                  />
-                </button>
+                <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">{item.desc}</p>
               </div>
-            );
-          })}
-        </section>
 
-        {/* Global SSO Session & Refresh Token Lifetime */}
+              <button
+                type="button"
+                role="switch"
+                aria-checked={checked}
+                aria-label={item.title}
+                onClick={() => void handleToggleSwitch(item.key, !checked)}
+                className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors ${
+                  checked ? 'bg-indigo-600' : 'bg-slate-300 dark:bg-slate-700'
+                }`}
+              >
+                <span
+                  className={`inline-block h-4 w-4 transform rounded-full bg-white transition-transform ${
+                    checked ? 'translate-x-6' : 'translate-x-1'
+                  }`}
+                />
+              </button>
+            </div>
+          );
+        })}
+      </section>
+
+      {/* Global SSO Session & Refresh Token Lifetime */}
+      <form onSubmit={handleSaveSessionTtl}>
         <section className="bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 rounded-xl p-6 space-y-4">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
             <div className="flex items-center gap-2">
@@ -393,161 +282,18 @@ export function SecurityPolicyView({
               </div>
             </div>
           </div>
-        </section>
 
-        {/* Invisible Risk Control & Anti-Abuse Settings */}
-        <section className="bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 rounded-xl p-6 space-y-5">
-          <div className="flex items-center gap-2">
-            <Bot className="w-4 h-4 text-indigo-600 dark:text-indigo-400" />
-            <h2 className="text-sm font-semibold text-slate-900 dark:text-white">
-              Invisible Risk Control &amp; Bot Protection Slot
-            </h2>
-          </div>
-
-          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
-            <div>
-              <label htmlFor="policy-rl" className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
-                IP Rate Limit (req/min)
-              </label>
-              <input
-                id="policy-rl"
-                type="number"
-                min={5}
-                max={1000}
-                value={draft.ipRateLimitPerMin}
-                onChange={(e) => setDraft((p) => ({ ...p, ipRateLimitPerMin: Number(e.target.value) }))}
-                className="w-full min-h-[38px] px-3 py-1.5 text-sm font-mono tabular-nums rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900"
-              />
-            </div>
-
-            <div>
-              <label htmlFor="policy-lock" className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
-                Backoff Lockout Threshold
-              </label>
-              <input
-                id="policy-lock"
-                type="number"
-                min={2}
-                max={10}
-                value={draft.lockoutThreshold}
-                onChange={(e) => setDraft((p) => ({ ...p, lockoutThreshold: Number(e.target.value) }))}
-                className="w-full min-h-[38px] px-3 py-1.5 text-sm font-mono tabular-nums rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900"
-              />
-            </div>
-
-            <div>
-              <label htmlFor="policy-captcha" className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
-                Human Verification Slot
-              </label>
-              <select
-                id="policy-captcha"
-                value={draft.captchaProvider}
-                onChange={(e) => setDraft((p) => ({ ...p, captchaProvider: e.target.value as CaptchaProvider }))}
-                className="w-full min-h-[38px] px-3 py-1.5 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900"
-              >
-                <option value="turnstile">Cloudflare Turnstile</option>
-                <option value="hcaptcha">hCaptcha</option>
-                <option value="none">Disabled</option>
-              </select>
-            </div>
-
-            <div>
-              <label htmlFor="policy-sitekey" className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
-                Captcha Site Key
-              </label>
-              <input
-                id="policy-sitekey"
-                type="text"
-                value={draft.captchaSiteKey}
-                onChange={(e) => setDraft((p) => ({ ...p, captchaSiteKey: e.target.value }))}
-                className="w-full min-h-[38px] px-3 py-1.5 text-xs font-mono rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900"
-              />
-            </div>
-          </div>
-
-          <div className="pt-4 border-t border-slate-100 dark:border-slate-800 flex items-center justify-between gap-4 flex-wrap">
-            <button
-              type="button"
-              onClick={() => void handleSimulateBruteForce()}
-              className="px-3.5 py-2 rounded-lg border border-slate-300 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 text-xs font-medium flex items-center gap-1.5"
-            >
-              <Activity className="w-3.5 h-3.5" />
-              <span>Simulate Failed Login Attempt</span>
-            </button>
-
+          <div className="pt-4 border-t border-slate-100 dark:border-slate-800 flex justify-end">
             <button
               type="submit"
               disabled={saving}
-              className="min-h-[38px] px-4 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-medium transition-colors"
+              className="min-h-[38px] px-4 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 text-white text-xs font-medium transition-colors"
             >
-              {saving ? '...' : 'Save Policy & Apply'}
+              {saving ? (isZh ? '保存中...' : 'Saving...') : isZh ? '保存会话有效期' : 'Save Session Lifetime'}
             </button>
           </div>
         </section>
       </form>
-
-      {/* SMTP Mail Server Configuration (Email Verification & Email OTP Delivery) */}
-      <SmtpConfigSection
-        locale={locale}
-        sessionToken={sessionToken}
-        onSmtpStatusChange={onSmtpStatusChange}
-      />
-
-      {/* Interactive TOTP 2FA Enrollment (Modal QR Flow) */}
-      <section className="bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 rounded-xl p-6 space-y-4">
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-          <div className="space-y-1">
-            <div className="flex items-center gap-2">
-              <QrCode className="w-4 h-4 text-indigo-600 dark:text-indigo-400" />
-              <h2 className="text-sm font-semibold text-slate-900 dark:text-white">
-                {isZh
-                  ? 'TOTP 动态口令 (2FA) 扫码绑定'
-                  : 'TOTP 2FA (RFC 6238) Authenticator Enrollment'}
-              </h2>
-            </div>
-            <p className="text-xs text-slate-500 dark:text-slate-400">
-              {!draft.enableTotp2fa
-                ? isZh
-                  ? 'TOTP 2FA 已在上方全局策略中关闭，用户无法新绑定或启用验证器。'
-                  : 'TOTP 2FA is currently disabled in global policy; enrollment is locked.'
-                : isZh
-                  ? '点击右侧按钮弹出标准二维码，用 Google / Microsoft Authenticator 或 1Password 扫码并输入 6 位验证码即可完成绑定。'
-                  : 'Click to open a scannable QR code modal for Google/Microsoft Authenticator or 1Password, then confirm with the 6-digit code.'}
-            </p>
-          </div>
-          <button
-            type="button"
-            disabled={!draft.enableTotp2fa || totpBusy}
-            onClick={() => void handleStartTotpEnroll()}
-            className="min-h-[38px] px-4 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-700 disabled:opacity-45 disabled:cursor-not-allowed text-white text-xs font-medium flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors"
-          >
-            <Lock className="w-3.5 h-3.5" />
-            <span>{isZh ? '扫码添加 TOTP 验证器' : 'Add Authenticator App (QR)'}</span>
-          </button>
-        </div>
-      </section>
-
-      {/* Admin API Tokens ($WIMOTEK_ADMIN_TOKEN) & MCP Server */}
-      <AdminApiTokensSection
-        locale={locale}
-        sessionToken={sessionToken}
-        issuerUrl={issuerUrl}
-      />
-
-      <TotpEnrollModal
-        open={Boolean(totpEnroll)}
-        locale={locale}
-        draft={totpEnroll}
-        busy={totpBusy}
-        error={totpError}
-        verifiedRecoveryCodes={totpVerifiedCodes}
-        onClose={() => {
-          setTotpEnroll(null);
-          setTotpError(null);
-          setTotpVerifiedCodes(null);
-        }}
-        onVerify={handleVerifyTotpCode}
-      />
     </div>
   );
 }

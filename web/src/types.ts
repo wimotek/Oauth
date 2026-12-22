@@ -225,9 +225,17 @@ export interface AuthPolicyConfig {
   lockoutThreshold: number;
   captchaProvider: CaptchaProvider;
   captchaSiteKey: string;
+  /** Admin-only metadata indicating whether a paired CAPTCHA Secret Key is stored encrypted server-side */
+  hasCaptchaSecret?: boolean;
+  captchaSecretMasked?: string;
   /** Global SSO browser session & default refresh token TTL in hours (default 168 = 7 days) */
   sessionTtlHours?: number;
 }
+
+export type AuthPolicyUpdatePayload = AuthPolicyConfig & {
+  captchaSecretKey?: string;
+  clearCaptchaSecret?: boolean;
+};
 
 export type SmtpTlsMode = 'starttls' | 'tls' | 'none';
 

@@ -203,6 +203,9 @@ func (s *appServer) loadStateFromDBLocked(ctx context.Context) {
 	// 1b. Admin SMTP Server Configuration
 	s.loadSmtpConfigFromDBLocked(ctx)
 
+	// 1c. Encrypted CAPTCHA Secret Key (Turnstile / hCaptcha)
+	s.loadCaptchaSecretFromDBLocked(ctx)
+
 	// 2. OAuth Applications
 	if appRecs, err := s.repo.ListApplications(ctx); err == nil {
 		apps := make([]oauthApplication, 0, len(appRecs))

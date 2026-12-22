@@ -98,7 +98,7 @@ export function HostedLoginCard({
   const fontClass = getFontFamilyClass(resolvedTheme.fontFamily);
 
   const [mode, setMode] = useState<AuthModeTab>('password');
-  const [passwordSubMode, setPasswordSubMode] = useState<'signin' | 'register'>('signin');
+  const [passwordSubMode, setPasswordSubMode] = useState<'signin' | 'register' | 'forgot'>('signin');
   const [email, setEmail] = useState('');
   const [displayName, setDisplayName] = useState('');
   const [password, setPassword] = useState('');
@@ -141,6 +141,30 @@ export function HostedLoginCard({
   // Email OTP state
   const [otpSent, setOtpSent] = useState(false);
   const [otpInput, setOtpInput] = useState('');
+  const [otpCooldownSec, setOtpCooldownSec] = useState(0);
+
+  // Forgot Password / Reset state
+  const [resetSent, setResetSent] = useState(false);
+  const [resetCodeInput, setResetCodeInput] = useState('');
+  const [resetNewPassword, setResetNewPassword] = useState('');
+  const [resetConfirmPassword, setResetConfirmPassword] = useState('');
+  const [resetCooldownSec, setResetCooldownSec] = useState(0);
+
+  useEffect(() => {
+    if (otpCooldownSec <= 0) return;
+    const timer = window.setInterval(() => {
+      setOtpCooldownSec((prev) => (prev <= 1 ? 0 : prev - 1));
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, [otpCooldownSec]);
+
+  useEffect(() => {
+    if (resetCooldownSec <= 0) return;
+    const timer = window.setInterval(() => {
+      setResetCooldownSec((prev) => (prev <= 1 ? 0 : prev - 1));
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, [resetCooldownSec]);
 
   // Device Flow (RFC 8628) state
   const [deviceSession, setDeviceSession] = useState<{
@@ -150,7 +174,7 @@ export function HostedLoginCard({
     approved?: boolean;
   } | null>(null);
 
-  const [captchaVerified, setCaptchaVerified] = useState(true);
+  const [captchaVerified, setCaptchaVerified] = useState(false);
 
   const policy: AuthPolicyConfig = authPolicy || {
     requireEmailVerification: true,
@@ -317,6 +341,7 @@ ${resolvedTheme.customCss || ''}
             email: email.trim(),
             password,
             displayName: displayName.trim(),
+            captchaVerified,
           }),
         });
         const data = await res.json().catch(() => ({}));
@@ -454,20 +479,156 @@ ${resolvedTheme.customCss || ''}
 
   async function handleSendOtp(e: React.FormEvent) {
     e.preventDefault();
-    setLocalError(null);
+    clearErrors();
+    const trimmedEmail = email.trim();
+    if (!isValidEmailAddress(trimmedEmail)) {
+      setFieldError('email');
+      setLocalError(isZh ? '请输入有效的邮箱地址。' : 'Please enter a valid email address.');
+      return;
+    }
+    if (policy.captchaProvider !== 'none' && !captchaVerified) {
+      setFieldError('captcha');
+      setLocalError(
+        isZh
+          ? '发送验证码前请先完成人机验证。'
+          : 'Please complete human verification before requesting an OTP.'
+      );
+      return;
+    }
+    if (otpCooldownSec > 0) {
+      setLocalError(
+        isZh
+          ? `发送过于频繁，请在 ${otpCooldownSec} 秒后重试。`
+          : `Please wait ${otpCooldownSec}s before requesting another OTP.`
+      );
+      return;
+    }
     setWorking(true);
     try {
       const res = await fetch('/api/auth/email-otp/send', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ email: email.trim() }),
+        headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'XMLHttpRequest' },
+        body: JSON.stringify({ email: trimmedEmail, captchaVerified }),
       });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.message || 'Failed to send OTP');
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        if (typeof data.retryAfterSec === 'number' && data.retryAfterSec > 0 && data.retryAfterSec <= 300) {
+          setOtpCooldownSec(data.retryAfterSec);
+        }
+        throw new Error(data.message || (isZh ? '发送验证码失败' : 'Failed to send OTP'));
+      }
       setOtpSent(true);
       setOtpInput('');
+      setOtpCooldownSec(typeof data.cooldownSec === 'number' ? data.cooldownSec : 60);
+      setLocalInfo(
+        isZh
+          ? '如该邮箱允许免密登录，6 位验证码已发送（5 分钟内有效）。'
+          : 'If eligible, a 6-digit OTP and magic link have been sent (valid for 5 minutes).'
+      );
     } catch (err) {
       setLocalError(err instanceof Error ? err.message : 'OTP failed');
+    } finally {
+      setWorking(false);
+    }
+  }
+
+  async function handleRequestPasswordReset(e: React.FormEvent) {
+    e.preventDefault();
+    clearErrors();
+    const trimmedEmail = email.trim();
+    if (!isValidEmailAddress(trimmedEmail)) {
+      setFieldError('email');
+      setLocalError(isZh ? '请输入有效的注册邮箱地址。' : 'Please enter a valid email address.');
+      emailInputRef.current?.focus();
+      return;
+    }
+    if (policy.captchaProvider !== 'none' && !captchaVerified) {
+      setFieldError('captcha');
+      setLocalError(
+        isZh
+          ? '请先完成人机验证后再发送重置邮件。'
+          : 'Please complete human verification before requesting a reset code.'
+      );
+      return;
+    }
+    if (resetCooldownSec > 0) {
+      setLocalError(
+        isZh
+          ? `发送过于频繁，请在 ${resetCooldownSec} 秒后重试。`
+          : `Please wait ${resetCooldownSec}s before requesting another reset code.`
+      );
+      return;
+    }
+    setWorking(true);
+    try {
+      const res = await fetch('/api/auth/password-reset/request', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'XMLHttpRequest' },
+        body: JSON.stringify({ email: trimmedEmail, captchaVerified }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        if (typeof data.retryAfterSec === 'number' && data.retryAfterSec > 0 && data.retryAfterSec <= 300) {
+          setResetCooldownSec(data.retryAfterSec);
+        }
+        throw new Error(data.message || (isZh ? '发送重置验证码失败' : 'Failed to request password reset'));
+      }
+      setResetSent(true);
+      setResetCodeInput('');
+      setResetCooldownSec(typeof data.cooldownSec === 'number' ? data.cooldownSec : 60);
+      setLocalInfo(
+        isZh
+          ? '若该邮箱对应有效账号，6 位密码重置码已发送（10 分钟内有效）。'
+          : 'If an active account matches this email, a 6-digit reset code has been sent (valid for 10 minutes).'
+      );
+    } catch (err) {
+      setLocalError(err instanceof Error ? err.message : 'Password reset request failed');
+    } finally {
+      setWorking(false);
+    }
+  }
+
+  async function handleConfirmPasswordReset(e: React.FormEvent) {
+    e.preventDefault();
+    clearErrors();
+    if (!isValidVerificationCodeFormat(resetCodeInput.trim())) {
+      setLocalError(isZh ? '请输入 6 位数字重置验证码。' : 'Please enter the 6-digit reset code.');
+      return;
+    }
+    if (resetNewPassword.length < 8) {
+      setLocalError(isZh ? '新密码长度至少为 8 位。' : 'New password must be at least 8 characters.');
+      return;
+    }
+    if (resetNewPassword !== resetConfirmPassword) {
+      setLocalError(isZh ? '两次输入的新密码不一致。' : 'Passwords do not match.');
+      return;
+    }
+    setWorking(true);
+    try {
+      const res = await fetch('/api/auth/password-reset/verify', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'XMLHttpRequest' },
+        body: JSON.stringify({
+          email: email.trim(),
+          code: resetCodeInput.trim(),
+          newPassword: resetNewPassword,
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        throw new Error(data.message || (isZh ? '密码重置失败，请核对验证码。' : 'Password reset failed.'));
+      }
+      setPasswordSubMode('signin');
+      setPassword('');
+      setResetSent(false);
+      setResetCodeInput('');
+      setResetNewPassword('');
+      setResetConfirmPassword('');
+      setLocalInfo(
+        isZh ? '密码已重置成功，请使用新密码登录。' : 'Password reset successfully. You can now sign in.'
+      );
+    } catch (err) {
+      setLocalError(err instanceof Error ? err.message : 'Password reset failed');
     } finally {
       setWorking(false);
     }
@@ -480,10 +641,10 @@ ${resolvedTheme.customCss || ''}
       const res = await fetch('/api/auth/email-otp/verify', {
         method: 'POST',
         credentials: 'include',
-        headers: { 'Content-Type': 'application/json' },
+        headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'XMLHttpRequest' },
         body: JSON.stringify({ email: email.trim(), code: otpInput.trim(), clientId }),
       });
-      const data = await res.json();
+      const data = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(data.message || 'Verification failed');
       setOtpSent(false);
       onAuthCompleted?.(data);
@@ -841,8 +1002,165 @@ ${resolvedTheme.customCss || ''}
             </div>
           )}
 
+          {/* Mode 1: Argon2id Email + Password (Forgot Password Reset) */}
+          {activeMode === 'password' && policy.enablePasswordArgon2id && passwordSubMode === 'forgot' && (
+            <div className="mt-4 space-y-3">
+              <div className={`text-xs leading-relaxed ${mutedTextClass}`}>
+                {isZh
+                  ? '输入注册邮箱完成人机验证后，我们会发送 6 位重置验证码（10 分钟有效，防恶意刷邮件保护已开启）。'
+                  : 'Enter your account email and complete human verification to receive a 6-digit password reset code.'}
+              </div>
+
+              {smtpConfigured === false && (
+                <div className="p-2.5 rounded-lg bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-900/60 flex items-start gap-2 text-[11px] text-amber-800 dark:text-amber-300 leading-relaxed">
+                  <AlertCircle className="w-3.5 h-3.5 shrink-0 mt-0.5" />
+                  <span>
+                    {isZh
+                      ? '当前尚未配置 SMTP 邮件服务器，无法发送密码重置邮件。请管理员前往后台「风控与邮件服务 → SMTP 邮件服务器」完成配置。'
+                      : 'SMTP mail server is not configured yet. An administrator must configure SMTP in Risk Control & SMTP before password reset emails can be sent.'}
+                  </span>
+                </div>
+              )}
+
+              <form onSubmit={handleRequestPasswordReset} noValidate className="space-y-3">
+                <div>
+                  <label htmlFor={`hosted-forgot-email-${scopeUid}`} className={`block text-xs font-medium ${labelTextClass} mb-1 i18n-safe`}>
+                    {t.emailLabel}
+                  </label>
+                  <input
+                    ref={emailInputRef}
+                    id={`hosted-forgot-email-${scopeUid}`}
+                    type="email"
+                    value={email}
+                    disabled={isAuthenticating}
+                    onChange={(e) => {
+                      setEmail(e.target.value);
+                      clearErrors();
+                    }}
+                    placeholder="you@example.com"
+                    autoComplete="email"
+                    className={`${inputClass} focus:outline-none focus:border-indigo-500 dark:focus:border-indigo-400 focus:ring-2 focus:ring-indigo-500/20 transition-colors`}
+                  />
+                </div>
+
+                {policy.captchaProvider !== 'none' && (
+                  <label
+                    className={`flex items-center justify-between gap-3 px-3 py-2 ${radius.control} border text-xs cursor-pointer transition-colors ${
+                      fieldError === 'captcha'
+                        ? 'border-red-400 dark:border-red-500 ring-2 ring-red-500/15 bg-red-50/40 dark:bg-red-950/20 text-red-700 dark:text-red-300'
+                        : isDarkSurface
+                          ? 'border-slate-700 bg-slate-900/60 text-slate-300'
+                          : 'border-slate-200 dark:border-slate-700 bg-slate-50/70 dark:bg-slate-900/60 text-slate-700 dark:text-slate-300'
+                    }`}
+                  >
+                    <span className="flex items-center gap-2">
+                      <input
+                        type="checkbox"
+                        checked={captchaVerified}
+                        disabled={isAuthenticating}
+                        onChange={(e) => {
+                          setCaptchaVerified(e.target.checked);
+                          clearErrors();
+                        }}
+                        className="w-4 h-4 rounded border-slate-300 text-indigo-600"
+                      />
+                      <span>
+                        {captchaVerified
+                          ? isZh ? '已完成人机验证' : 'Human verified'
+                          : isZh ? '点击完成人机验证' : 'Verify you are human'}
+                      </span>
+                    </span>
+                    <span className="text-[10px] font-mono text-slate-400">
+                      {policy.captchaProvider === 'turnstile' ? 'Cloudflare Turnstile' : 'hCaptcha'}
+                    </span>
+                  </label>
+                )}
+
+                <button
+                  type="submit"
+                  disabled={isAuthenticating || resetCooldownSec > 0}
+                  className={`wm-primary-btn w-full min-h-[40px] px-4 py-2 ${radius.control} text-sm font-medium flex items-center justify-center gap-2 disabled:opacity-65`}
+                >
+                  {working ? <Loader2 className="w-4 h-4 shrink-0 animate-spin" /> : <Mail className="w-4 h-4 shrink-0" />}
+                  <span>
+                    {resetCooldownSec > 0
+                      ? isZh
+                        ? `${resetCooldownSec}s 后可重新发送`
+                        : `Resend in ${resetCooldownSec}s`
+                      : resetSent
+                        ? isZh
+                          ? '重新发送重置码'
+                          : 'Resend Reset Code'
+                        : isZh
+                          ? '发送 6 位重置验证码'
+                          : 'Send 6-Digit Reset Code'}
+                  </span>
+                </button>
+              </form>
+
+              {resetSent && (
+                <form
+                  onSubmit={handleConfirmPasswordReset}
+                  className="p-3.5 rounded-lg bg-slate-50 dark:bg-[#0B0F19] border border-slate-200 dark:border-slate-800 space-y-2.5 text-xs"
+                >
+                  <input
+                    type="text"
+                    inputMode="numeric"
+                    maxLength={6}
+                    value={resetCodeInput}
+                    onChange={(e) => setResetCodeInput(e.target.value.replace(/\D/g, '').slice(0, 6))}
+                    placeholder={isZh ? '输入 6 位重置码' : '6-digit reset code'}
+                    aria-label="6-digit reset code"
+                    className={`w-full min-h-[38px] px-3 py-1.5 font-mono text-sm tabular-nums ${radius.control} border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900`}
+                  />
+                  <input
+                    type="password"
+                    value={resetNewPassword}
+                    onChange={(e) => setResetNewPassword(e.target.value)}
+                    placeholder={isZh ? '新密码（至少 8 位）' : 'New password (min 8 chars)'}
+                    autoComplete="new-password"
+                    className={`w-full min-h-[38px] px-3 py-1.5 text-sm ${radius.control} border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900`}
+                  />
+                  <input
+                    type="password"
+                    value={resetConfirmPassword}
+                    onChange={(e) => setResetConfirmPassword(e.target.value)}
+                    placeholder={isZh ? '确认新密码' : 'Confirm new password'}
+                    autoComplete="new-password"
+                    className={`w-full min-h-[38px] px-3 py-1.5 text-sm ${radius.control} border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900`}
+                  />
+                  <button
+                    type="submit"
+                    disabled={working}
+                    className={`wm-primary-btn w-full min-h-[38px] px-3 py-1.5 ${radius.control} font-medium disabled:opacity-65`}
+                  >
+                    {isZh ? '确认重置密码' : 'Reset Password'}
+                  </button>
+                </form>
+              )}
+
+              <div className="flex items-center justify-between text-xs pt-1">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setPasswordSubMode('signin');
+                    setResetSent(false);
+                    clearErrors();
+                  }}
+                  className="inline-flex items-center gap-1 font-medium wm-accent-text hover:opacity-80"
+                >
+                  <ArrowLeft className="w-3.5 h-3.5" />
+                  <span>{isZh ? '返回密码登录' : 'Back to Sign In'}</span>
+                </button>
+                <span className="text-[11px] text-slate-400">
+                  {isZh ? '60s 冷却 · 每小时限 5 次' : '60s cooldown · max 5/hr'}
+                </span>
+              </div>
+            </div>
+          )}
+
           {/* Mode 1: Argon2id Email + Password (Sign In / Register) */}
-          {activeMode === 'password' && policy.enablePasswordArgon2id && (
+          {activeMode === 'password' && policy.enablePasswordArgon2id && passwordSubMode !== 'forgot' && (
             <form onSubmit={handleSubmitPassword} noValidate className="mt-4 space-y-3">
               {passwordSubMode === 'register' && (
                 <div>
@@ -940,8 +1258,8 @@ ${resolvedTheme.customCss || ''}
                 <AlertCircle className="w-3.5 h-3.5 shrink-0 mt-0.5" />
                 <span>
                   {isZh
-                    ? '当前尚未配置 SMTP 邮件服务器，无法发送注册邮箱验证码。请管理员前往后台「安全策略 → SMTP 邮件服务器」完成配置后再开放注册。'
-                    : 'SMTP mail server is not configured yet. An administrator must configure SMTP in Security Policy before new users can register.'}
+                    ? '当前尚未配置 SMTP 邮件服务器，无法发送注册邮箱验证码。请管理员前往后台「风控与邮件服务 → SMTP 邮件服务器」完成配置后再开放注册。'
+                    : 'SMTP mail server is not configured yet. An administrator must configure SMTP in Risk Control & SMTP before new users can register.'}
                 </span>
               </div>
             ) : (
@@ -1023,31 +1341,40 @@ ${resolvedTheme.customCss || ''}
           </button>
 
           <div className="flex items-center justify-between gap-2 pt-1 text-xs">
-            <span className={mutedTextClass}>
-              {passwordSubMode === 'register'
-                ? isZh
-                  ? '已有账号？'
-                  : 'Already have an account?'
-                : isZh
-                  ? '还没有账号？'
-                  : 'Need an account?'}
-            </span>
-            <button
-              type="button"
-              onClick={() => {
-                setPasswordSubMode((prev) => (prev === 'signin' ? 'register' : 'signin'));
-                clearErrors();
-              }}
-              className="font-medium wm-accent-text hover:opacity-80 transition-opacity"
-            >
-              {passwordSubMode === 'register'
-                ? isZh
-                  ? '返回登录'
-                  : 'Sign In'
-                : isZh
-                  ? '注册新用户'
-                  : 'Create Account'}
-            </button>
+            {passwordSubMode === 'register' ? (
+              <>
+                <span className={mutedTextClass}>
+                  {isZh ? '已有账号？' : 'Already have an account?'}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setPasswordSubMode('signin');
+                    clearErrors();
+                  }}
+                  className="font-medium wm-accent-text hover:opacity-80 transition-opacity"
+                >
+                  {isZh ? '返回登录' : 'Sign In'}
+                </button>
+              </>
+            ) : (
+              <>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setPasswordSubMode('forgot');
+                    setResetSent(false);
+                    clearErrors();
+                  }}
+                  className="font-medium wm-accent-text hover:opacity-80 transition-opacity"
+                >
+                  {isZh ? '忘记密码？' : 'Forgot password?'}
+                </button>
+                <span className="text-[11px] text-slate-400">
+                  {isZh ? '防暴力破解已开启' : 'Brute-force protected'}
+                </span>
+              </>
+            )}
           </div>
         </form>
       )}
@@ -1073,33 +1400,82 @@ ${resolvedTheme.customCss || ''}
                 className={inputClass}
               />
             </div>
+
+            {policy.captchaProvider !== 'none' && (
+              <label
+                className={`flex items-center justify-between gap-3 px-3 py-2 ${radius.control} border text-xs cursor-pointer transition-colors ${
+                  fieldError === 'captcha'
+                    ? 'border-red-400 dark:border-red-500 ring-2 ring-red-500/15 bg-red-50/40 dark:bg-red-950/20 text-red-700 dark:text-red-300'
+                    : isDarkSurface
+                      ? 'border-slate-700 bg-slate-900/60 text-slate-300'
+                      : 'border-slate-200 dark:border-slate-700 bg-slate-50/70 dark:bg-slate-900/60 text-slate-700 dark:text-slate-300'
+                }`}
+              >
+                <span className="flex items-center gap-2">
+                  <input
+                    type="checkbox"
+                    checked={captchaVerified}
+                    disabled={working}
+                    onChange={(e) => {
+                      setCaptchaVerified(e.target.checked);
+                      clearErrors();
+                    }}
+                    className="w-4 h-4 rounded border-slate-300 text-indigo-600"
+                  />
+                  <span>
+                    {captchaVerified
+                      ? isZh ? '已完成人机验证' : 'Human verified'
+                      : isZh ? '点击完成人机验证' : 'Verify you are human'}
+                  </span>
+                </span>
+                <span className="text-[10px] font-mono text-slate-400">
+                  {policy.captchaProvider === 'turnstile' ? 'Cloudflare Turnstile' : 'hCaptcha'}
+                </span>
+              </label>
+            )}
+
             <button
               type="submit"
-              disabled={working}
+              disabled={working || otpCooldownSec > 0}
               aria-busy={working}
               className={`wm-primary-btn w-full min-h-[40px] px-4 py-2 ${radius.control} text-sm font-medium flex items-center justify-center gap-2 disabled:opacity-70`}
             >
               {working ? <Loader2 className="w-4 h-4 shrink-0 animate-spin" /> : <Mail className="w-4 h-4 shrink-0" />}
               <span>
-                {working
+                {otpCooldownSec > 0
                   ? isZh
-                    ? '正在发送验证码...'
-                    : 'Sending code...'
-                  : 'Send 6-Digit OTP & Magic Link'}
+                    ? `${otpCooldownSec}s 后可重新发送`
+                    : `Resend in ${otpCooldownSec}s`
+                  : working
+                    ? isZh
+                      ? '正在发送验证码...'
+                      : 'Sending code...'
+                    : isZh
+                      ? '发送 6 位验证码与魔法链接'
+                      : 'Send 6-Digit OTP & Magic Link'}
               </span>
             </button>
+            <div className="text-[11px] text-slate-400 text-center">
+              {isZh
+                ? '已启用防刷保护：60s 冷却 · 单邮箱 5 次/小时 · 单 IP 10 次/小时'
+                : 'Anti-abuse active: 60s cooldown · 5/hr per email · 10/hr per IP'}
+            </div>
           </form>
 
           {otpSent && (
             <div className="p-3.5 rounded-lg bg-slate-50 dark:bg-[#0B0F19] border border-slate-200 dark:border-slate-800 space-y-2.5 text-xs">
               <div className={mutedTextClass}>
-                A 6-digit verification code has been sent to your email (valid for 5 minutes).
+                {isZh
+                  ? '6 位验证码已发送至您的邮箱（5 分钟内有效，连续输错 5 次自动作废）。'
+                  : 'A 6-digit verification code has been sent to your email (valid for 5 minutes; locked after 5 wrong attempts).'}
               </div>
               <div className="flex gap-2">
                 <input
                   type="text"
+                  inputMode="numeric"
+                  maxLength={6}
                   value={otpInput}
-                  onChange={(e) => setOtpInput(e.target.value)}
+                  onChange={(e) => setOtpInput(e.target.value.replace(/\D/g, '').slice(0, 6))}
                   placeholder="6-digit OTP"
                   aria-label="6-digit email OTP"
                   className={`flex-1 min-w-0 min-h-[36px] px-3 py-1 font-mono text-sm tabular-nums ${radius.control} border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900`}
@@ -1110,7 +1486,7 @@ ${resolvedTheme.customCss || ''}
                   disabled={working}
                   className={`wm-primary-btn px-3 py-1.5 ${radius.control} font-medium whitespace-nowrap`}
                 >
-                  Verify OTP
+                  {isZh ? '验证并登录' : 'Verify OTP'}
                 </button>
               </div>
             </div>

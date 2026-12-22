@@ -7,6 +7,8 @@ export type ConsoleTabId =
   | 'connectors'
   | 'users'
   | 'security'
+  | 'risk_mail'
+  | 'mcp_api'
   | 'login_lab'
   | 'sdks'
   | 'repo';
