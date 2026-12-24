@@ -252,6 +252,22 @@ export default function App() {
       return false;
     }
   });
+  const DEFAULT_SIDEBAR_WIDTH = 212;
+  const MIN_SIDEBAR_WIDTH = 180;
+  const MAX_SIDEBAR_WIDTH = 280;
+  const [sidebarWidth, setSidebarWidth] = useState<number>(() => {
+    if (typeof window === 'undefined') return DEFAULT_SIDEBAR_WIDTH;
+    try {
+      const saved = Number(window.localStorage.getItem('wimotek_sidebar_width'));
+      if (Number.isFinite(saved) && saved >= MIN_SIDEBAR_WIDTH && saved <= MAX_SIDEBAR_WIDTH) {
+        return Math.round(saved);
+      }
+    } catch {
+      // ignore storage errors
+    }
+    return DEFAULT_SIDEBAR_WIDTH;
+  });
+  const [isResizingSidebar, setIsResizingSidebar] = useState(false);
   const toggleSidebarCollapsed = useCallback(() => {
     setSidebarCollapsed((prev) => {
       const next = !prev;
@@ -262,6 +278,52 @@ export default function App() {
       }
       return next;
     });
+  }, []);
+  const handleStartSidebarResize = useCallback(
+    (e: React.MouseEvent<HTMLDivElement>) => {
+      e.preventDefault();
+      if (sidebarCollapsed) return;
+      const startX = e.clientX;
+      const startWidth = sidebarWidth;
+      let latestWidth = startWidth;
+      setIsResizingSidebar(true);
+      document.body.style.userSelect = 'none';
+      document.body.style.cursor = 'col-resize';
+
+      const onMouseMove = (moveEvent: MouseEvent) => {
+        const next = Math.min(
+          MAX_SIDEBAR_WIDTH,
+          Math.max(MIN_SIDEBAR_WIDTH, Math.round(startWidth + (moveEvent.clientX - startX)))
+        );
+        latestWidth = next;
+        setSidebarWidth(next);
+      };
+
+      const onMouseUp = () => {
+        setIsResizingSidebar(false);
+        document.body.style.userSelect = '';
+        document.body.style.cursor = '';
+        try {
+          window.localStorage.setItem('wimotek_sidebar_width', String(latestWidth));
+        } catch {
+          // ignore storage errors
+        }
+        window.removeEventListener('mousemove', onMouseMove);
+        window.removeEventListener('mouseup', onMouseUp);
+      };
+
+      window.addEventListener('mousemove', onMouseMove);
+      window.addEventListener('mouseup', onMouseUp);
+    },
+    [sidebarCollapsed, sidebarWidth]
+  );
+  const handleResetSidebarWidth = useCallback(() => {
+    setSidebarWidth(DEFAULT_SIDEBAR_WIDTH);
+    try {
+      window.localStorage.setItem('wimotek_sidebar_width', String(DEFAULT_SIDEBAR_WIDTH));
+    } catch {
+      // ignore storage errors
+    }
   }, []);
 
   const [applications, setApplications] = useState<OAuthApplication[]>([]);
@@ -1796,21 +1858,22 @@ export default function App() {
 
   return (
     <div className="min-h-screen bg-slate-50 dark:bg-[#0B0F19] text-slate-900 dark:text-slate-100 flex">
-      {/* Desktop Sidebar (Adaptive Width + Collapsible Icon Rail) */}
+      {/* Desktop Sidebar (Compact 212px default, Drag-Resizable 180-280px, Collapsible 60px Rail) */}
       <aside
-        className={`hidden lg:flex lg:flex-col shrink-0 sticky top-0 h-screen border-r border-slate-200 dark:border-slate-800 bg-white dark:bg-[#111827] overflow-hidden transition-[width] duration-200 ${
-          sidebarCollapsed ? 'w-[68px]' : 'w-fit min-w-[208px] max-w-[300px]'
+        style={{ width: sidebarCollapsed ? 60 : sidebarWidth }}
+        className={`hidden lg:flex lg:flex-col shrink-0 sticky top-0 h-screen border-r border-slate-200 dark:border-slate-800 bg-white dark:bg-[#111827] ${
+          isResizingSidebar ? '' : 'transition-[width] duration-200'
         }`}
       >
         <div
           className={`h-14 flex items-center border-b border-slate-200 dark:border-slate-800 shrink-0 ${
-            sidebarCollapsed ? 'justify-center px-2' : 'justify-between gap-3 px-4'
+            sidebarCollapsed ? 'justify-center px-1.5' : 'justify-between gap-2 px-3.5'
           }`}
         >
           {!sidebarCollapsed && (
-            <div className="flex items-center gap-2.5 min-w-0">
-              <BrandMark className="w-7 h-7 shrink-0" />
-              <span className="font-display text-base font-bold tracking-tight whitespace-nowrap">
+            <div className="flex items-center gap-2 min-w-0">
+              <BrandMark className="w-6 h-6 shrink-0" />
+              <span className="font-display text-[15px] font-bold tracking-tight truncate">
                 wimotek/Oauth
               </span>
             </div>
@@ -1820,13 +1883,13 @@ export default function App() {
             onClick={toggleSidebarCollapsed}
             aria-label={sidebarCollapsed ? (isZh ? '展开侧边栏' : 'Expand sidebar') : isZh ? '收起侧边栏' : 'Collapse sidebar'}
             title={sidebarCollapsed ? (isZh ? '展开侧边栏' : 'Expand sidebar') : isZh ? '收起侧边栏' : 'Collapse sidebar'}
-            className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors shrink-0"
+            className="p-1.5 rounded-md text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors shrink-0"
           >
             {sidebarCollapsed ? <PanelLeftOpen className="w-4 h-4" /> : <PanelLeftClose className="w-4 h-4" />}
           </button>
         </div>
 
-        <nav aria-label="Console navigation" className="flex-1 p-2.5 space-y-1 overflow-y-auto overflow-x-hidden">
+        <nav aria-label="Console navigation" className="flex-1 p-2 space-y-0.5 overflow-y-auto overflow-x-hidden">
           {navItems.map((item) => {
             const Icon = item.icon;
             const active = item.id === highlightedTab;
@@ -1837,12 +1900,12 @@ export default function App() {
                 type="button"
                 aria-current={item.id === effectiveActiveTab ? 'page' : undefined}
                 aria-label={sidebarCollapsed ? item.label : undefined}
-                title={sidebarCollapsed ? item.label : undefined}
+                title={item.label}
                 onMouseEnter={() => void consoleTabPreloader.preload(item.id)}
                 onFocus={() => void consoleTabPreloader.preload(item.id)}
                 onClick={() => handleSelectTab(item.id)}
-                className={`w-full min-h-[40px] rounded-lg text-sm font-medium flex items-center transition-colors whitespace-nowrap ${
-                  sidebarCollapsed ? 'justify-center px-0' : 'gap-2.5 px-3 text-left'
+                className={`w-full min-h-[36px] rounded-lg text-[13px] font-medium flex items-center transition-colors ${
+                  sidebarCollapsed ? 'justify-center px-0' : 'gap-2.5 px-2.5 text-left'
                 } ${
                   active
                     ? 'bg-indigo-50 dark:bg-indigo-950/40 text-indigo-700 dark:text-indigo-300'
@@ -1854,7 +1917,7 @@ export default function App() {
                 ) : (
                   <Icon className="w-4 h-4 shrink-0" />
                 )}
-                {!sidebarCollapsed && <span>{item.label}</span>}
+                {!sidebarCollapsed && <span className="truncate">{item.label}</span>}
               </button>
             );
           })}
@@ -1862,7 +1925,7 @@ export default function App() {
 
         <div
           className={`border-t border-slate-200 dark:border-slate-800 shrink-0 ${
-            sidebarCollapsed ? 'p-2.5 flex flex-col items-center gap-2' : 'w-0 min-w-full p-4 space-y-3'
+            sidebarCollapsed ? 'p-2 flex flex-col items-center gap-2' : 'p-3 space-y-2.5'
           }`}
         >
           {sidebarCollapsed ? (
@@ -1890,12 +1953,12 @@ export default function App() {
             <>
               <div className="text-xs min-w-0 space-y-0.5">
                 <div className="font-medium text-slate-900 dark:text-white truncate">{user.name}</div>
-                <div className="text-slate-500 dark:text-slate-400 truncate font-mono" title={user.email}>
+                <div className="text-[11px] text-slate-500 dark:text-slate-400 truncate font-mono" title={user.email}>
                   {user.email}
                 </div>
                 <div className="pt-1 flex flex-wrap items-center justify-between gap-x-2 gap-y-1">
                   <span
-                    className={`inline-flex items-center px-2 py-0.5 rounded text-[10px] font-medium max-w-full truncate ${
+                    className={`inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-medium max-w-full truncate ${
                       isSuperAdmin
                         ? 'bg-indigo-50 text-indigo-700 dark:bg-indigo-950/60 dark:text-indigo-300'
                         : 'bg-slate-100 text-slate-700 dark:bg-slate-800 dark:text-slate-300'
@@ -1916,7 +1979,7 @@ export default function App() {
               <button
                 type="button"
                 onClick={() => void handleSignOut()}
-                className="w-full min-h-[36px] px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 text-xs font-medium text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800 flex items-center justify-center gap-1.5 transition-colors whitespace-nowrap"
+                className="w-full min-h-[34px] px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 text-xs font-medium text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800 flex items-center justify-center gap-1.5 transition-colors whitespace-nowrap"
               >
                 <LogOut className="w-3.5 h-3.5 shrink-0" />
                 <span>{t.signOut}</span>
@@ -1924,28 +1987,45 @@ export default function App() {
             </>
           )}
         </div>
+
+        {/* Subtle right-edge drag handle (double-click resets width to 212px) */}
+        {!sidebarCollapsed && (
+          <div
+            role="separator"
+            aria-orientation="vertical"
+            aria-label={isZh ? '拖动调整侧边栏宽度（双击重置）' : 'Drag to resize sidebar (double-click to reset)'}
+            title={isZh ? '拖动调整宽度（双击重置）' : 'Drag to resize (double-click to reset)'}
+            onMouseDown={handleStartSidebarResize}
+            onDoubleClick={handleResetSidebarWidth}
+            className={`absolute top-0 right-0 w-1.5 h-full cursor-col-resize z-10 transition-colors ${
+              isResizingSidebar
+                ? 'bg-indigo-500/50'
+                : 'hover:bg-indigo-500/30 active:bg-indigo-500/50'
+            }`}
+          />
+        )}
       </aside>
 
       {/* Mobile Drawer */}
       {mobileMenuOpen && (
         <div className="fixed inset-0 z-40 lg:hidden flex">
           <div className="fixed inset-0 bg-slate-900/50 backdrop-blur-[1px]" onClick={() => setMobileMenuOpen(false)} />
-          <div className="relative z-50 w-fit min-w-[248px] max-w-[85vw] bg-white dark:bg-[#111827] border-r border-slate-200 dark:border-slate-800 flex flex-col">
-            <div className="h-14 px-4 flex items-center justify-between border-b border-slate-200 dark:border-slate-800">
-              <div className="flex items-center gap-2">
-                <BrandMark className="w-6 h-6" />
-                <span className="font-display text-sm font-bold">wimotek/Oauth</span>
+          <div className="relative z-50 w-[236px] max-w-[82vw] bg-white dark:bg-[#111827] border-r border-slate-200 dark:border-slate-800 flex flex-col">
+            <div className="h-14 px-3.5 flex items-center justify-between border-b border-slate-200 dark:border-slate-800">
+              <div className="flex items-center gap-2 min-w-0">
+                <BrandMark className="w-6 h-6 shrink-0" />
+                <span className="font-display text-sm font-bold truncate">wimotek/Oauth</span>
               </div>
               <button
                 type="button"
                 aria-label="Close navigation menu"
                 onClick={() => setMobileMenuOpen(false)}
-                className="p-2 text-slate-500"
+                className="p-2 text-slate-500 shrink-0"
               >
                 <X className="w-4 h-4" />
               </button>
             </div>
-            <nav className="flex-1 p-3 space-y-1 overflow-y-auto">
+            <nav className="flex-1 p-2.5 space-y-0.5 overflow-y-auto">
               {navItems.map((item) => {
                 const Icon = item.icon;
                 const active = item.id === highlightedTab;
@@ -1960,19 +2040,19 @@ export default function App() {
                       handleSelectTab(item.id);
                       setMobileMenuOpen(false);
                     }}
-                    className={`w-full min-h-[44px] px-3 py-2 rounded-lg text-sm font-medium flex items-center gap-2.5 text-left whitespace-nowrap ${
+                    className={`w-full min-h-[42px] px-3 py-2 rounded-lg text-[13px] font-medium flex items-center gap-2.5 text-left ${
                       active
                         ? 'bg-indigo-50 dark:bg-indigo-950/40 text-indigo-700 dark:text-indigo-300'
                         : 'text-slate-700 dark:text-slate-300'
                     }`}
                   >
                     <Icon className="w-4 h-4 shrink-0" />
-                    <span>{item.label}</span>
+                    <span className="truncate">{item.label}</span>
                   </button>
                 );
               })}
             </nav>
-            <div className="w-0 min-w-full p-4 border-t border-slate-200 dark:border-slate-800 space-y-3">
+            <div className="p-3.5 border-t border-slate-200 dark:border-slate-800 space-y-2.5">
               <div className="text-xs min-w-0 space-y-0.5">
                 <div className="font-medium text-slate-900 dark:text-white truncate">{user.name}</div>
                 <div className="text-slate-500 dark:text-slate-400 truncate font-mono">{user.email}</div>
