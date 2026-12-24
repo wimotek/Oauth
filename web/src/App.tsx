@@ -17,6 +17,8 @@ import {
   Mail,
   Bot,
   Cpu,
+  PanelLeftClose,
+  PanelLeftOpen,
 } from 'lucide-react';
 import type {
   AppQuotaStatus,
@@ -242,6 +244,25 @@ export default function App() {
   const [pendingTab, setPendingTab] = useState<ConsoleTab | null>(null);
   const [isTabPending, startTabTransition] = useTransition();
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [sidebarCollapsed, setSidebarCollapsed] = useState<boolean>(() => {
+    if (typeof window === 'undefined') return false;
+    try {
+      return window.localStorage.getItem('wimotek_sidebar_collapsed') === '1';
+    } catch {
+      return false;
+    }
+  });
+  const toggleSidebarCollapsed = useCallback(() => {
+    setSidebarCollapsed((prev) => {
+      const next = !prev;
+      try {
+        window.localStorage.setItem('wimotek_sidebar_collapsed', next ? '1' : '0');
+      } catch {
+        // ignore storage errors
+      }
+      return next;
+    });
+  }, []);
 
   const [applications, setApplications] = useState<OAuthApplication[]>([]);
   const [platformUsers, setPlatformUsers] = useState<PlatformUser[]>([]);
@@ -1047,7 +1068,15 @@ export default function App() {
     }
     const savedTheme = normalizeLoginTheme(data.theme || theme);
     setApplications((prev) =>
-      prev.map((app) => (app.clientId === clientId || app.id === clientId ? { ...app, loginTheme: savedTheme } : app))
+      prev.map((app) =>
+        app.clientId === clientId || app.id === clientId
+          ? {
+              ...app,
+              ...(data.application || {}),
+              loginTheme: savedTheme,
+            }
+          : app
+      )
     );
     if (clientId === selectedLabClientId) {
       setPortalTheme(savedTheme);
@@ -1767,16 +1796,37 @@ export default function App() {
 
   return (
     <div className="min-h-screen bg-slate-50 dark:bg-[#0B0F19] text-slate-900 dark:text-slate-100 flex">
-      {/* Desktop Sidebar (256px) */}
-      <aside className="hidden lg:flex lg:flex-col w-64 shrink-0 sticky top-0 h-screen border-r border-slate-200 dark:border-slate-800 bg-white dark:bg-[#111827]">
-        <div className="h-14 px-5 flex items-center gap-2.5 border-b border-slate-200 dark:border-slate-800">
-          <BrandMark className="w-7 h-7" />
-          <span className="font-display text-base font-bold tracking-tight whitespace-nowrap">
-            wimotek/Oauth
-          </span>
+      {/* Desktop Sidebar (Adaptive Width + Collapsible Icon Rail) */}
+      <aside
+        className={`hidden lg:flex lg:flex-col shrink-0 sticky top-0 h-screen border-r border-slate-200 dark:border-slate-800 bg-white dark:bg-[#111827] overflow-hidden transition-[width] duration-200 ${
+          sidebarCollapsed ? 'w-[68px]' : 'w-fit min-w-[208px] max-w-[300px]'
+        }`}
+      >
+        <div
+          className={`h-14 flex items-center border-b border-slate-200 dark:border-slate-800 shrink-0 ${
+            sidebarCollapsed ? 'justify-center px-2' : 'justify-between gap-3 px-4'
+          }`}
+        >
+          {!sidebarCollapsed && (
+            <div className="flex items-center gap-2.5 min-w-0">
+              <BrandMark className="w-7 h-7 shrink-0" />
+              <span className="font-display text-base font-bold tracking-tight whitespace-nowrap">
+                wimotek/Oauth
+              </span>
+            </div>
+          )}
+          <button
+            type="button"
+            onClick={toggleSidebarCollapsed}
+            aria-label={sidebarCollapsed ? (isZh ? '展开侧边栏' : 'Expand sidebar') : isZh ? '收起侧边栏' : 'Collapse sidebar'}
+            title={sidebarCollapsed ? (isZh ? '展开侧边栏' : 'Expand sidebar') : isZh ? '收起侧边栏' : 'Collapse sidebar'}
+            className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors shrink-0"
+          >
+            {sidebarCollapsed ? <PanelLeftOpen className="w-4 h-4" /> : <PanelLeftClose className="w-4 h-4" />}
+          </button>
         </div>
 
-        <nav aria-label="Console navigation" className="flex-1 p-3 space-y-1 overflow-y-auto">
+        <nav aria-label="Console navigation" className="flex-1 p-2.5 space-y-1 overflow-y-auto overflow-x-hidden">
           {navItems.map((item) => {
             const Icon = item.icon;
             const active = item.id === highlightedTab;
@@ -1786,10 +1836,14 @@ export default function App() {
                 key={item.id}
                 type="button"
                 aria-current={item.id === effectiveActiveTab ? 'page' : undefined}
+                aria-label={sidebarCollapsed ? item.label : undefined}
+                title={sidebarCollapsed ? item.label : undefined}
                 onMouseEnter={() => void consoleTabPreloader.preload(item.id)}
                 onFocus={() => void consoleTabPreloader.preload(item.id)}
                 onClick={() => handleSelectTab(item.id)}
-                className={`w-full min-h-[40px] px-3 py-2 rounded-lg text-sm font-medium flex items-center gap-2.5 transition-colors text-left ${
+                className={`w-full min-h-[40px] rounded-lg text-sm font-medium flex items-center transition-colors whitespace-nowrap ${
+                  sidebarCollapsed ? 'justify-center px-0' : 'gap-2.5 px-3 text-left'
+                } ${
                   active
                     ? 'bg-indigo-50 dark:bg-indigo-950/40 text-indigo-700 dark:text-indigo-300'
                     : 'text-slate-600 dark:text-slate-400 hover:bg-slate-100/80 dark:hover:bg-slate-800/50 hover:text-slate-900 dark:hover:text-white'
@@ -1800,52 +1854,83 @@ export default function App() {
                 ) : (
                   <Icon className="w-4 h-4 shrink-0" />
                 )}
-                <span className="truncate">{item.label}</span>
+                {!sidebarCollapsed && <span>{item.label}</span>}
               </button>
             );
           })}
         </nav>
 
-        <div className="p-4 border-t border-slate-200 dark:border-slate-800 space-y-3">
-          <div className="text-xs min-w-0 space-y-0.5">
-            <div className="font-medium text-slate-900 dark:text-white truncate">{user.name}</div>
-            <div className="text-slate-500 dark:text-slate-400 truncate font-mono">{user.email}</div>
-            <div className="pt-1 flex items-center justify-between gap-2">
-              <span
-                className={`inline-flex items-center px-2 py-0.5 rounded text-[10px] font-medium ${
-                  isSuperAdmin
-                    ? 'bg-indigo-50 text-indigo-700 dark:bg-indigo-950/60 dark:text-indigo-300'
-                    : 'bg-slate-100 text-slate-700 dark:bg-slate-800 dark:text-slate-300'
-                }`}
-              >
-                {roleSummaryLabel}
-              </span>
+        <div
+          className={`border-t border-slate-200 dark:border-slate-800 shrink-0 ${
+            sidebarCollapsed ? 'p-2.5 flex flex-col items-center gap-2' : 'w-0 min-w-full p-4 space-y-3'
+          }`}
+        >
+          {sidebarCollapsed ? (
+            <>
               <button
                 type="button"
                 onClick={() => setEmailChangeModalOpen(true)}
-                className="inline-flex items-center gap-1 text-[11px] font-medium text-indigo-600 dark:text-indigo-400 hover:underline whitespace-nowrap shrink-0"
+                aria-label={isZh ? '修改邮箱' : 'Change Email'}
+                title={`${user.name} (${user.email}) · ${isZh ? '修改邮箱' : 'Change Email'}`}
+                className="w-9 h-9 rounded-lg border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:text-indigo-600 dark:hover:text-indigo-400 hover:bg-slate-50 dark:hover:bg-slate-800 flex items-center justify-center transition-colors"
               >
-                <Mail className="w-3 h-3" />
-                <span>{isZh ? '修改邮箱' : 'Change Email'}</span>
+                <Mail className="w-4 h-4" />
               </button>
-            </div>
-          </div>
-          <button
-            type="button"
-            onClick={() => void handleSignOut()}
-            className="w-full min-h-[36px] px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 text-xs font-medium text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800 flex items-center justify-center gap-1.5 transition-colors"
-          >
-            <LogOut className="w-3.5 h-3.5" />
-            <span>{t.signOut}</span>
-          </button>
+              <button
+                type="button"
+                onClick={() => void handleSignOut()}
+                aria-label={t.signOut}
+                title={t.signOut}
+                className="w-9 h-9 rounded-lg border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:border-red-300 dark:hover:border-red-800 hover:bg-red-50 dark:hover:bg-red-950/30 hover:text-red-700 dark:hover:text-red-300 flex items-center justify-center transition-colors"
+              >
+                <LogOut className="w-4 h-4" />
+              </button>
+            </>
+          ) : (
+            <>
+              <div className="text-xs min-w-0 space-y-0.5">
+                <div className="font-medium text-slate-900 dark:text-white truncate">{user.name}</div>
+                <div className="text-slate-500 dark:text-slate-400 truncate font-mono" title={user.email}>
+                  {user.email}
+                </div>
+                <div className="pt-1 flex flex-wrap items-center justify-between gap-x-2 gap-y-1">
+                  <span
+                    className={`inline-flex items-center px-2 py-0.5 rounded text-[10px] font-medium max-w-full truncate ${
+                      isSuperAdmin
+                        ? 'bg-indigo-50 text-indigo-700 dark:bg-indigo-950/60 dark:text-indigo-300'
+                        : 'bg-slate-100 text-slate-700 dark:bg-slate-800 dark:text-slate-300'
+                    }`}
+                  >
+                    {roleSummaryLabel}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setEmailChangeModalOpen(true)}
+                    className="inline-flex items-center gap-1 text-[11px] font-medium text-indigo-600 dark:text-indigo-400 hover:underline whitespace-nowrap shrink-0"
+                  >
+                    <Mail className="w-3 h-3" />
+                    <span>{isZh ? '修改邮箱' : 'Change Email'}</span>
+                  </button>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => void handleSignOut()}
+                className="w-full min-h-[36px] px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 text-xs font-medium text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800 flex items-center justify-center gap-1.5 transition-colors whitespace-nowrap"
+              >
+                <LogOut className="w-3.5 h-3.5 shrink-0" />
+                <span>{t.signOut}</span>
+              </button>
+            </>
+          )}
         </div>
       </aside>
 
       {/* Mobile Drawer */}
       {mobileMenuOpen && (
         <div className="fixed inset-0 z-40 lg:hidden flex">
-          <div className="fixed inset-0 bg-slate-900/50" onClick={() => setMobileMenuOpen(false)} />
-          <div className="relative z-50 w-64 max-w-[80vw] bg-white dark:bg-[#111827] border-r border-slate-200 dark:border-slate-800 flex flex-col">
+          <div className="fixed inset-0 bg-slate-900/50 backdrop-blur-[1px]" onClick={() => setMobileMenuOpen(false)} />
+          <div className="relative z-50 w-fit min-w-[248px] max-w-[85vw] bg-white dark:bg-[#111827] border-r border-slate-200 dark:border-slate-800 flex flex-col">
             <div className="h-14 px-4 flex items-center justify-between border-b border-slate-200 dark:border-slate-800">
               <div className="flex items-center gap-2">
                 <BrandMark className="w-6 h-6" />
@@ -1875,19 +1960,19 @@ export default function App() {
                       handleSelectTab(item.id);
                       setMobileMenuOpen(false);
                     }}
-                    className={`w-full min-h-[44px] px-3 py-2 rounded-lg text-sm font-medium flex items-center gap-2.5 text-left ${
+                    className={`w-full min-h-[44px] px-3 py-2 rounded-lg text-sm font-medium flex items-center gap-2.5 text-left whitespace-nowrap ${
                       active
                         ? 'bg-indigo-50 dark:bg-indigo-950/40 text-indigo-700 dark:text-indigo-300'
                         : 'text-slate-700 dark:text-slate-300'
                     }`}
                   >
                     <Icon className="w-4 h-4 shrink-0" />
-                    <span className="truncate">{item.label}</span>
+                    <span>{item.label}</span>
                   </button>
                 );
               })}
             </nav>
-            <div className="p-4 border-t border-slate-200 dark:border-slate-800 space-y-3">
+            <div className="w-0 min-w-full p-4 border-t border-slate-200 dark:border-slate-800 space-y-3">
               <div className="text-xs min-w-0 space-y-0.5">
                 <div className="font-medium text-slate-900 dark:text-white truncate">{user.name}</div>
                 <div className="text-slate-500 dark:text-slate-400 truncate font-mono">{user.email}</div>
@@ -1922,7 +2007,7 @@ export default function App() {
       {/* Main Content Area */}
       <div className="flex-1 flex flex-col min-w-0">
         {/* Contextual Top Bar */}
-        <header className="h-14 px-4 sm:px-6 border-b border-slate-200 dark:border-slate-800 bg-white dark:bg-[#111827] flex items-center justify-between gap-3 sticky top-0 z-20">
+        <header className="h-14 px-4 sm:px-6 lg:px-8 xl:px-10 border-b border-slate-200 dark:border-slate-800 bg-white/95 dark:bg-[#111827]/95 backdrop-blur-sm flex items-center justify-between gap-3 sticky top-0 z-20">
           <div className="flex items-center gap-2.5 min-w-0">
             <button
               type="button"
@@ -1977,7 +2062,7 @@ export default function App() {
         </header>
 
         {/* Viewport Content (Keep-Alive panels prevent unmount/remount lag & repeated API fetches) */}
-        <main className="flex-1 max-w-6xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-8">
+        <main className="flex-1 w-full min-w-0 px-4 sm:px-6 lg:px-8 xl:px-10 py-6 lg:py-8">
           <Suspense fallback={<ViewLoadingFallback />}>
             {(() => {
               const effectiveIssuerUrl = resolveEffectiveIssuerUrl(config.issuerUrl);

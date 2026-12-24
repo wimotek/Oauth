@@ -23,6 +23,7 @@ import {
   ShieldOff,
   RotateCcw,
   Clock,
+  FlaskConical,
 } from 'lucide-react';
 import type { AppQuotaStatus, AuthUser, Locale, OAuthApplication, RedirectUriEntry } from '../types';
 import { TRANSLATIONS } from '../lib/i18n';
@@ -277,6 +278,7 @@ export function ApplicationsView({
   onToggleCleanCard,
   onResetSecret,
   onDeleteApp,
+  onTestAppFlow,
 }: ApplicationsViewProps) {
   const t = TRANSLATIONS[locale];
   const isZh = locale === 'zh-CN' || locale === 'zh-TW';
@@ -802,7 +804,8 @@ export function ApplicationsView({
             <tbody className="divide-y divide-slate-100 dark:divide-slate-800/80 text-xs">
               {visibleApplications.map((app) => {
                 const revealed = Boolean(revealedIds[app.id]);
-                const maskedSecret = `${app.clientSecret.slice(0, 8)}••••••••••••`;
+                const rawSecret = app.clientSecret || '';
+                const maskedSecret = `${rawSecret.slice(0, 8)}••••••••••••`;
                 const isLocked = Boolean(app.locked);
                 const isDisabled = Boolean(app.disabled);
 
@@ -813,7 +816,7 @@ export function ApplicationsView({
                       isDisabled ? 'bg-slate-50/40 dark:bg-slate-900/30' : ''
                     }`}
                   >
-                    <td className="py-3.5 px-4 align-top min-w-[190px] max-w-[260px]">
+                    <td className="py-3.5 px-4 align-top min-w-[200px] max-w-[280px] xl:max-w-[360px]">
                       <div className="flex items-center gap-1.5 flex-wrap">
                         <span
                           className={`font-semibold text-sm ${
@@ -893,7 +896,7 @@ export function ApplicationsView({
                         <div className="mt-0.5 text-slate-500 dark:text-slate-400">{app.description}</div>
                       )}
                       <div className="mt-1 text-[11px] text-slate-400 font-mono">
-                        {app.scopes.join(' · ')}
+                        {(app.scopes || []).join(' · ')}
                       </div>
                       {(() => {
                         const customTtl = sanitizeAppSessionTtlHours(app.sessionTtlHours);
@@ -946,7 +949,7 @@ export function ApplicationsView({
                     </td>
 
                     {isSuperAdmin && (
-                      <td className="py-3.5 px-4 align-top max-w-[210px]">
+                      <td className="py-3.5 px-4 align-top max-w-[220px] xl:max-w-[280px]">
                         <button
                           type="button"
                           onClick={() => setOwnerFilter(app.ownerId || '__unassigned__')}
@@ -981,7 +984,7 @@ export function ApplicationsView({
                     <td className="py-3.5 px-4 align-top space-y-1.5 font-mono">
                       <div className="flex items-center gap-1.5">
                         <span className="text-[11px] text-slate-400 w-10 shrink-0">ID:</span>
-                        <code className="text-slate-800 dark:text-slate-200 truncate max-w-[200px]" title={app.clientId}>
+                        <code className="text-slate-800 dark:text-slate-200 truncate max-w-[200px] xl:max-w-[280px]" title={app.clientId}>
                           {app.clientId}
                         </code>
                         <button
@@ -997,8 +1000,8 @@ export function ApplicationsView({
 
                       <div className="flex items-center gap-1.5">
                         <span className="text-[11px] text-slate-400 w-10 shrink-0">Secret:</span>
-                        <code className="text-slate-600 dark:text-slate-400 truncate max-w-[175px]" title={revealed ? app.clientSecret : undefined}>
-                          {revealed ? app.clientSecret : maskedSecret}
+                        <code className="text-slate-600 dark:text-slate-400 truncate max-w-[175px] xl:max-w-[260px]" title={revealed ? rawSecret : undefined}>
+                          {revealed ? rawSecret : maskedSecret}
                         </code>
                         <button
                           type="button"
@@ -1011,7 +1014,7 @@ export function ApplicationsView({
                         </button>
                         <button
                           type="button"
-                          onClick={() => copy(`sec_${app.id}`, app.clientSecret)}
+                          onClick={() => copy(`sec_${app.id}`, rawSecret)}
                           aria-label="Copy Client Secret"
                           title={isZh ? '复制 Client Secret' : 'Copy Client Secret'}
                           className="p-1 text-slate-400 hover:text-slate-800 dark:hover:text-white shrink-0"
@@ -1021,9 +1024,9 @@ export function ApplicationsView({
                       </div>
                     </td>
 
-                    <td className="py-3.5 px-4 align-top max-w-[320px]">
+                    <td className="py-3.5 px-4 align-top max-w-[320px] xl:max-w-[460px] 2xl:max-w-[580px]">
                       <div className="space-y-1.5 text-[11px]">
-                        {app.redirectUris.map((uri) => {
+                        {(app.redirectUris || []).map((uri) => {
                           const remark = app.redirectUriRemarks?.[uri]?.trim();
                           return (
                             <div key={uri} className="space-y-0.5">
@@ -1049,6 +1052,21 @@ export function ApplicationsView({
 
                     <td className="py-3.5 px-4 align-top text-right whitespace-nowrap">
                       <div className="inline-flex items-center justify-end gap-1">
+                        {onTestAppFlow && (
+                          <button
+                            type="button"
+                            onClick={() => onTestAppFlow(app.clientId)}
+                            aria-label={`Open login lab for ${app.name}`}
+                            title={
+                              isZh
+                                ? '前往托管登录页调试与定制样式'
+                                : 'Open Hosted Login Lab & Theme Studio'
+                            }
+                            className="p-1.5 rounded-md text-slate-500 dark:text-slate-400 hover:text-indigo-600 hover:bg-indigo-50 dark:hover:bg-indigo-950/40 transition-colors"
+                          >
+                            <FlaskConical className="w-3.5 h-3.5" />
+                          </button>
+                        )}
                         {isSuperAdmin && onToggleCleanCard && (
                           <button
                             type="button"
