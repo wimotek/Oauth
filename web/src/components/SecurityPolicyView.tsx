@@ -222,7 +222,7 @@ export function SecurityPolicyView({
               : 'Controls the default lifetime for SSO browser session cookies, server-side sessions, and Refresh Tokens. Individual applications can override this default in Business Applications.'}
           </p>
 
-          <div className="flex flex-col md:flex-row md:items-end justify-between gap-4">
+          <div className="space-y-4">
             <div className="space-y-1.5">
               <span className="block text-xs font-medium text-slate-700 dark:text-slate-300">
                 {isZh ? '快捷时长' : 'Quick Presets'}
@@ -250,7 +250,7 @@ export function SecurityPolicyView({
               </div>
             </div>
 
-            <div className="w-full md:w-56 shrink-0">
+            <div>
               <label
                 htmlFor="policy-session-ttl"
                 className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5"
@@ -259,7 +259,7 @@ export function SecurityPolicyView({
                   ? `自定义时长（小时，${MIN_SESSION_TTL_HOURS}-${MAX_SESSION_TTL_HOURS}）`
                   : `Custom Duration (hours, ${MIN_SESSION_TTL_HOURS}-${MAX_SESSION_TTL_HOURS})`}
               </label>
-              <div className="relative">
+              <div className="relative ergo-input">
                 <input
                   id="policy-session-ttl"
                   type="number"

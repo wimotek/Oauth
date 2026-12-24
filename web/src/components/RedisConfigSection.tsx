@@ -286,8 +286,8 @@ export function RedisConfigSection({
 
       {/* Form Body */}
       <form onSubmit={handleSave} className="p-6 space-y-5">
-        <div className="grid grid-cols-1 md:grid-cols-12 gap-4">
-          <div className="md:col-span-6">
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+          <div>
             <label htmlFor="redis-addr" className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
               {isZh ? 'Redis 服务器地址 (host:port)' : 'Redis Server Address (host:port)'}
             </label>
@@ -298,11 +298,11 @@ export function RedisConfigSection({
               placeholder="127.0.0.1:6379"
               value={addr}
               onChange={(e) => setAddr(e.target.value)}
-              className="w-full min-h-[38px] px-3 py-1.5 text-sm font-mono rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-white"
+              className="ergo-input min-h-[38px] px-3 py-1.5 text-sm font-mono rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-white"
             />
           </div>
 
-          <div className="md:col-span-2">
+          <div>
             <label htmlFor="redis-db" className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
               {isZh ? '数据库索引 (DB)' : 'DB Index (0–15)'}
             </label>
@@ -314,12 +314,12 @@ export function RedisConfigSection({
               step={1}
               value={db}
               onChange={(e) => setDb(e.target.value)}
-              className="w-full min-h-[38px] px-3 py-1.5 text-sm font-mono tabular-nums rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-white"
+              className="ergo-input min-h-[38px] px-3 py-1.5 text-sm font-mono tabular-nums rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-white"
             />
           </div>
 
-          <div className="md:col-span-4">
-            <div className="flex items-center justify-between gap-2 mb-1.5">
+          <div>
+            <div className="ergo-input flex items-center justify-between gap-2 mb-1.5">
               <label htmlFor="redis-pass" className="block text-xs font-medium text-slate-700 dark:text-slate-300">
                 {isZh ? '访问密码 (AUTH，可选)' : 'Password (AUTH, optional)'}
               </label>
@@ -330,7 +330,7 @@ export function RedisConfigSection({
                     setClearPassword(true);
                     setPassword('');
                   }}
-                  className="inline-flex items-center gap-1 text-xs text-slate-500 hover:text-rose-600 dark:hover:text-rose-400 transition-colors"
+                  className="inline-flex items-center gap-1 text-xs text-slate-500 hover:text-rose-600 dark:hover:text-rose-400 transition-colors shrink-0"
                 >
                   <Trash2 className="w-3 h-3" />
                   <span>{isZh ? '清除密码' : 'Clear saved'}</span>
@@ -340,13 +340,13 @@ export function RedisConfigSection({
                 <button
                   type="button"
                   onClick={() => setClearPassword(false)}
-                  className="text-xs text-indigo-600 dark:text-indigo-400 hover:underline"
+                  className="text-xs text-indigo-600 dark:text-indigo-400 hover:underline shrink-0"
                 >
                   {isZh ? '撤销清除' : 'Undo clear'}
                 </button>
               )}
             </div>
-            <div className="relative">
+            <div className="relative ergo-input">
               <input
                 id="redis-pass"
                 type={showPassword ? 'text' : 'password'}

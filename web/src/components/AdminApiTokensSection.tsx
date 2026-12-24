@@ -50,6 +50,7 @@ interface SharedTokenManagerProps {
   sessionToken: string;
   issuerUrl?: string;
   onTokenCreated?: (plainToken: string) => void;
+  inModal?: boolean;
 }
 
 function TokenManagerBody({
@@ -57,6 +58,7 @@ function TokenManagerBody({
   sessionToken,
   issuerUrl,
   onTokenCreated,
+  inModal = false,
 }: SharedTokenManagerProps) {
   const isZh = locale === 'zh-CN' || locale === 'zh-TW';
   const [tokens, setTokens] = useState<AdminApiTokenDTO[]>([]);
@@ -206,10 +208,14 @@ function TokenManagerBody({
       {/* Create Token Form */}
       <form
         onSubmit={handleCreate}
-        className="grid grid-cols-1 sm:grid-cols-12 gap-3 p-4 rounded-xl bg-slate-50 dark:bg-[#0D1321] border border-slate-200 dark:border-slate-800"
+        className={
+          inModal
+            ? 'grid grid-cols-1 sm:grid-cols-12 gap-3 p-4 rounded-xl bg-slate-50 dark:bg-[#0D1321] border border-slate-200 dark:border-slate-800'
+            : 'space-y-3 p-4 rounded-xl bg-slate-50 dark:bg-[#0D1321] border border-slate-200 dark:border-slate-800'
+        }
       >
-        <div className="sm:col-span-6 space-y-1">
-          <label className="text-[11px] font-medium text-slate-600 dark:text-slate-300">
+        <div className={inModal ? 'sm:col-span-6 space-y-1' : 'space-y-1'}>
+          <label className="block text-[11px] font-medium text-slate-600 dark:text-slate-300">
             {isZh ? 'Token 名称（用途标识）' : 'Token Name'}
           </label>
           <input
@@ -218,17 +224,17 @@ function TokenManagerBody({
             onChange={(e) => setName(e.target.value)}
             placeholder={isZh ? '例如：Cursor MCP / AI 样式同步' : 'e.g. Cursor MCP / CI Theme Sync'}
             maxLength={80}
-            className="w-full min-h-[38px] px-3 py-1.5 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#111827] text-slate-900 dark:text-slate-100"
+            className={`${inModal ? 'w-full' : 'ergo-input'} min-h-[38px] px-3 py-1.5 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#111827] text-slate-900 dark:text-slate-100`}
           />
         </div>
-        <div className="sm:col-span-3 space-y-1">
-          <label className="text-[11px] font-medium text-slate-600 dark:text-slate-300">
+        <div className={inModal ? 'sm:col-span-3 space-y-1' : 'space-y-1'}>
+          <label className="block text-[11px] font-medium text-slate-600 dark:text-slate-300">
             {isZh ? '有效期' : 'Expiration'}
           </label>
           <select
             value={expiresInDays}
             onChange={(e) => setExpiresInDays(Number(e.target.value))}
-            className="w-full min-h-[38px] px-2.5 py-1.5 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#111827] text-slate-900 dark:text-slate-100"
+            className={`${inModal ? 'w-full' : 'ergo-input'} min-h-[38px] px-2.5 py-1.5 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#111827] text-slate-900 dark:text-slate-100`}
           >
             <option value={30}>{isZh ? '30 天' : '30 days'}</option>
             <option value={90}>{isZh ? '90 天（推荐）' : '90 days (Recommended)'}</option>
@@ -236,18 +242,18 @@ function TokenManagerBody({
             <option value={0}>{isZh ? '永不过期' : 'No expiration'}</option>
           </select>
         </div>
-        <div className="sm:col-span-3 flex items-end">
+        <div className={inModal ? 'sm:col-span-3 flex items-end' : 'pt-1'}>
           <button
             type="submit"
             disabled={creating}
-            className="w-full min-h-[38px] px-3.5 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 text-white text-xs font-medium flex items-center justify-center gap-1.5 transition-colors whitespace-nowrap"
+            className={`${inModal ? 'w-full' : 'w-auto'} min-h-[38px] px-4 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 text-white text-xs font-medium flex items-center justify-center gap-1.5 transition-colors whitespace-nowrap`}
           >
             <Plus className="w-3.5 h-3.5" />
             <span>{creating ? (isZh ? '生成中...' : 'Minting...') : isZh ? '生成 Admin Token' : 'Generate Token'}</span>
           </button>
         </div>
         {formError && (
-          <div role="alert" className="sm:col-span-12 flex items-center gap-1.5 text-xs text-red-600 dark:text-red-400">
+          <div role="alert" className={`${inModal ? 'sm:col-span-12 ' : ''}flex items-center gap-1.5 text-xs text-red-600 dark:text-red-400`}>
             <AlertCircle className="w-3.5 h-3.5 shrink-0" />
             <span>{formError}</span>
           </div>
@@ -517,7 +523,7 @@ export function AdminTokenManagerModal({
         </div>
 
         <div className="p-5 overflow-y-auto">
-          <TokenManagerBody {...rest} />
+          <TokenManagerBody {...rest} inModal />
         </div>
       </div>
     </div>

@@ -332,8 +332,8 @@ export function SmtpConfigSection({ locale, sessionToken, onSmtpStatusChange }: 
         </div>
 
         {/* Core Server Parameters */}
-        <div className="grid grid-cols-1 md:grid-cols-12 gap-4">
-          <div className="md:col-span-6">
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+          <div>
             <label htmlFor="smtp-host" className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
               {isZh ? 'SMTP 服务器地址 (Host)' : 'SMTP Server Host'}
             </label>
@@ -344,11 +344,11 @@ export function SmtpConfigSection({ locale, sessionToken, onSmtpStatusChange }: 
               placeholder="smtp.resend.com"
               value={host}
               onChange={(e) => setHost(e.target.value)}
-              className="w-full min-h-[38px] px-3 py-1.5 text-sm font-mono rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-white"
+              className="ergo-input min-h-[38px] px-3 py-1.5 text-sm font-mono rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-white"
             />
           </div>
 
-          <div className="md:col-span-2">
+          <div>
             <label htmlFor="smtp-port" className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
               {isZh ? '端口 (Port)' : 'Port'}
             </label>
@@ -359,11 +359,11 @@ export function SmtpConfigSection({ locale, sessionToken, onSmtpStatusChange }: 
               max={65535}
               value={port}
               onChange={(e) => setPort(e.target.value)}
-              className="w-full min-h-[38px] px-3 py-1.5 text-sm font-mono tabular-nums rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-white"
+              className="ergo-input min-h-[38px] px-3 py-1.5 text-sm font-mono tabular-nums rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-white"
             />
           </div>
 
-          <div className="md:col-span-4">
+          <div>
             <label htmlFor="smtp-tls" className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
               {isZh ? '加密传输方式 (TLS)' : 'Encryption Mode'}
             </label>
@@ -371,7 +371,7 @@ export function SmtpConfigSection({ locale, sessionToken, onSmtpStatusChange }: 
               id="smtp-tls"
               value={tlsMode}
               onChange={(e) => handleTlsModeChange(e.target.value as SmtpTlsMode)}
-              className="w-full min-h-[38px] px-3 py-1.5 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-white"
+              className="ergo-input min-h-[38px] px-3 py-1.5 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-white"
             >
               <option value="starttls">STARTTLS (587)</option>
               <option value="tls">SSL / TLS (465)</option>
@@ -381,7 +381,7 @@ export function SmtpConfigSection({ locale, sessionToken, onSmtpStatusChange }: 
         </div>
 
         {/* Auth Credentials & Sender Identity */}
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
           <div>
             <label htmlFor="smtp-user" className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
               {isZh ? 'SMTP 账号 / 用户名 (Username)' : 'SMTP Username'}
@@ -393,12 +393,12 @@ export function SmtpConfigSection({ locale, sessionToken, onSmtpStatusChange }: 
               placeholder={isZh ? '例如 resend 或 auth@yourdomain.com' : 'e.g. resend or auth@yourdomain.com'}
               value={username}
               onChange={(e) => setUsername(e.target.value)}
-              className="w-full min-h-[38px] px-3 py-1.5 text-sm font-mono rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-white"
+              className="ergo-input min-h-[38px] px-3 py-1.5 text-sm font-mono rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-white"
             />
           </div>
 
           <div>
-            <div className="flex items-center justify-between gap-2 mb-1.5">
+            <div className="ergo-input flex items-center justify-between gap-2 mb-1.5">
               <label htmlFor="smtp-pass" className="block text-xs font-medium text-slate-700 dark:text-slate-300">
                 {isZh ? 'SMTP 密码 / 授权码 / API Key' : 'SMTP Password / App Key'}
               </label>
@@ -409,7 +409,7 @@ export function SmtpConfigSection({ locale, sessionToken, onSmtpStatusChange }: 
                     setClearPassword(true);
                     setPassword('');
                   }}
-                  className="inline-flex items-center gap-1 text-xs text-slate-500 hover:text-rose-600 dark:hover:text-rose-400 transition-colors"
+                  className="inline-flex items-center gap-1 text-xs text-slate-500 hover:text-rose-600 dark:hover:text-rose-400 transition-colors shrink-0"
                 >
                   <Trash2 className="w-3 h-3" />
                   <span>{isZh ? '清除已存密码' : 'Clear saved'}</span>
@@ -419,13 +419,13 @@ export function SmtpConfigSection({ locale, sessionToken, onSmtpStatusChange }: 
                 <button
                   type="button"
                   onClick={() => setClearPassword(false)}
-                  className="text-xs text-indigo-600 dark:text-indigo-400 hover:underline"
+                  className="text-xs text-indigo-600 dark:text-indigo-400 hover:underline shrink-0"
                 >
                   {isZh ? '撤销清除' : 'Undo clear'}
                 </button>
               )}
             </div>
-            <div className="relative">
+            <div className="relative ergo-input">
               <input
                 id="smtp-pass"
                 type={showPassword ? 'text' : 'password'}
@@ -472,7 +472,7 @@ export function SmtpConfigSection({ locale, sessionToken, onSmtpStatusChange }: 
               placeholder="auth@yourdomain.com"
               value={fromAddress}
               onChange={(e) => setFromAddress(e.target.value)}
-              className="w-full min-h-[38px] px-3 py-1.5 text-sm font-mono rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-white"
+              className="ergo-input min-h-[38px] px-3 py-1.5 text-sm font-mono rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-white"
             />
           </div>
 
@@ -487,7 +487,7 @@ export function SmtpConfigSection({ locale, sessionToken, onSmtpStatusChange }: 
               placeholder="Wimotek OAuth"
               value={fromName}
               onChange={(e) => setFromName(e.target.value)}
-              className="w-full min-h-[38px] px-3 py-1.5 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-white"
+              className="ergo-input min-h-[38px] px-3 py-1.5 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-white"
             />
           </div>
         </div>
@@ -501,14 +501,14 @@ export function SmtpConfigSection({ locale, sessionToken, onSmtpStatusChange }: 
 
         {/* Test Email Strip + Save Action */}
         <div className="pt-4 border-t border-slate-100 dark:border-slate-800 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
-          <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5 flex-1 max-w-xl">
+          <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5 flex-1 min-w-0">
             <input
               type="email"
               aria-label={isZh ? '测试收件人邮箱' : 'Test recipient email'}
               placeholder={isZh ? '输入测试收件人邮箱（如 you@domain.com）' : 'Recipient email for test (e.g. you@domain.com)'}
               value={testEmail}
               onChange={(e) => setTestEmail(e.target.value)}
-              className="flex-1 min-h-[38px] px-3 py-1.5 text-xs font-mono rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-white"
+              className="ergo-input min-h-[38px] px-3 py-1.5 text-xs font-mono rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-white"
             />
             <button
               type="button"

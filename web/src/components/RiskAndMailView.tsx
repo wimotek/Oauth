@@ -240,7 +240,7 @@ export function RiskAndMailView({
           </div>
 
           {/* Numeric Risk Parameters */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
             <div>
               <label htmlFor="policy-rl" className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
                 {isZh ? 'IP 频率限制 (req/min)' : 'IP Rate Limit (req/min)'}
@@ -252,7 +252,7 @@ export function RiskAndMailView({
                 max={1000}
                 value={draft.ipRateLimitPerMin}
                 onChange={(e) => setDraft((p) => ({ ...p, ipRateLimitPerMin: Number(e.target.value) }))}
-                className="w-full min-h-[38px] px-3 py-1.5 text-sm font-mono tabular-nums rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-white"
+                className="ergo-input min-h-[38px] px-3 py-1.5 text-sm font-mono tabular-nums rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-white"
               />
             </div>
 
@@ -267,7 +267,7 @@ export function RiskAndMailView({
                 max={10}
                 value={draft.lockoutThreshold}
                 onChange={(e) => setDraft((p) => ({ ...p, lockoutThreshold: Number(e.target.value) }))}
-                className="w-full min-h-[38px] px-3 py-1.5 text-sm font-mono tabular-nums rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-white"
+                className="ergo-input min-h-[38px] px-3 py-1.5 text-sm font-mono tabular-nums rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-white"
               />
             </div>
           </div>
@@ -393,7 +393,7 @@ export function RiskAndMailView({
                     placeholder={activeMeta.siteKeyPlaceholder}
                     value={draft.captchaSiteKey}
                     onChange={(e) => setDraft((p) => ({ ...p, captchaSiteKey: e.target.value }))}
-                    className="w-full min-h-[38px] px-3 py-1.5 text-xs font-mono rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-white"
+                    className="ergo-input min-h-[38px] px-3 py-1.5 text-xs font-mono rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-white"
                   />
                   <div className="flex items-start gap-1.5 text-[11px] text-slate-600 dark:text-slate-400 leading-relaxed">
                     {!trimmedKey ? (
@@ -461,7 +461,7 @@ export function RiskAndMailView({
                       </button>
                     )}
                   </div>
-                  <div className="relative">
+                  <div className="relative ergo-input">
                     <input
                       id="policy-secretkey"
                       type={showSecret ? 'text' : 'password'}

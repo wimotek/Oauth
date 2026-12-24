@@ -64,6 +64,23 @@
   hyphens: auto;
 }
 
+@layer components {
+  /* Ergonomic card form input: 100% on mobile (<640px), golden 70% [260px..500px] on sm+.
+     True centered Dialog modals keep w-full. */
+  .ergo-input {
+    width: 100%;
+    max-width: 100%;
+  }
+
+  @media (min-width: 640px) {
+    .ergo-input {
+      width: 70%;
+      min-width: 260px;
+      max-width: 500px;
+    }
+  }
+}
+
 /* Custom subtle scrollbars for code viewers */
 ::-webkit-scrollbar {
   width: 6px;

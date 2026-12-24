@@ -581,7 +581,7 @@ export function ConnectorsView({
             })}
           </div>
 
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-4 pt-2 border-t border-slate-100 dark:border-slate-800">
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 pt-2 border-t border-slate-100 dark:border-slate-800">
             <div>
               <label htmlFor="custom-conn-name" className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
                 {isZh ? '显示名称' : 'Display Name'}
@@ -593,7 +593,7 @@ export function ConnectorsView({
                 value={customName}
                 onChange={(e) => setCustomName(e.target.value)}
                 placeholder="e.g. Feishu / Slack / Okta"
-                className="w-full min-h-[40px] px-3 py-2 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100"
+                className="ergo-input min-h-[40px] px-3 py-2 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100"
               />
             </div>
 
@@ -601,20 +601,20 @@ export function ConnectorsView({
               <label htmlFor="custom-conn-issuer" className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
                 Discovery / Issuer URL
               </label>
-              <div className="flex items-center gap-2">
+              <div className="flex flex-col sm:flex-row sm:items-center gap-2">
                 <input
                   id="custom-conn-issuer"
                   type="url"
                   value={customIssuer}
                   onChange={(e) => setCustomIssuer(e.target.value)}
                   placeholder="https://gitlab.com"
-                  className="flex-1 min-w-0 min-h-[40px] px-3 py-2 text-sm font-mono rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100"
+                  className="ergo-input min-h-[40px] px-3 py-2 text-sm font-mono rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100"
                 />
                 <button
                   type="button"
                   disabled={discoveringCustom}
                   onClick={() => void handleDiscoverForNewCustom()}
-                  className="min-h-[40px] px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 text-xs font-medium text-slate-700 dark:text-slate-200 inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 disabled:opacity-60"
+                  className="min-h-[40px] px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 text-xs font-medium text-slate-700 dark:text-slate-200 inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0 disabled:opacity-60"
                 >
                   {discoveringCustom ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Globe className="w-3.5 h-3.5" />}
                   <span>{isZh ? '自动发现' : 'Discover'}</span>
@@ -632,7 +632,7 @@ export function ConnectorsView({
                 value={customClientId}
                 onChange={(e) => setCustomClientId(e.target.value)}
                 placeholder={isZh ? '可先留空，创建后再导入凭据' : 'Optional now — fill or auto-import after creation'}
-                className="w-full min-h-[40px] px-3 py-2 text-sm font-mono rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100"
+                className="ergo-input min-h-[40px] px-3 py-2 text-sm font-mono rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100"
               />
             </div>
 
@@ -646,7 +646,7 @@ export function ConnectorsView({
                 value={customSecret}
                 onChange={(e) => setCustomSecret(e.target.value)}
                 placeholder="••••••••••••"
-                className="w-full min-h-[40px] px-3 py-2 text-sm font-mono rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100"
+                className="ergo-input min-h-[40px] px-3 py-2 text-sm font-mono rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100"
               />
             </div>
           </div>
@@ -1013,7 +1013,7 @@ export function ConnectorsView({
                         value={draftIssuerUrl}
                         onChange={(e) => setDraftIssuerUrl(e.target.value)}
                         placeholder="https://auth.example.com"
-                        className="flex-1 min-h-[36px] px-3 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#111827] text-xs font-mono text-slate-900 dark:text-slate-100"
+                        className="ergo-input min-h-[36px] px-3 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#111827] text-xs font-mono text-slate-900 dark:text-slate-100"
                       />
                       <div className="flex items-center gap-1.5 shrink-0 flex-wrap">
                         <button
@@ -1143,27 +1143,27 @@ export function ConnectorsView({
                         type="text"
                         value={draftDisplayName}
                         onChange={(e) => setDraftDisplayName(e.target.value)}
-                        className="w-full min-h-[40px] px-3 py-2 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100"
+                        className="ergo-input min-h-[40px] px-3 py-2 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100"
                       />
                     </div>
                     <div>
                       <label htmlFor="conn-discovery-url" className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
                         Discovery / Issuer URL
                       </label>
-                      <div className="flex items-center gap-2">
+                      <div className="flex flex-col sm:flex-row sm:items-center gap-2">
                         <input
                           id="conn-discovery-url"
                           type="url"
                           value={draftExtra.discovery_url || ''}
                           onChange={(e) => setDraftExtra((prev) => ({ ...prev, discovery_url: e.target.value }))}
                           placeholder="https://gitlab.com"
-                          className="flex-1 min-w-0 min-h-[40px] px-3 py-2 text-sm font-mono rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100"
+                          className="ergo-input min-h-[40px] px-3 py-2 text-sm font-mono rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100"
                         />
                         <button
                           type="button"
                           disabled={discovering}
                           onClick={() => void handleDiscoverForSelected()}
-                          className="min-h-[40px] px-3.5 py-2 rounded-lg border border-indigo-200 dark:border-indigo-800 bg-indigo-50 dark:bg-indigo-950/40 hover:bg-indigo-100 dark:hover:bg-indigo-950/70 text-xs font-medium text-indigo-700 dark:text-indigo-300 inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 disabled:opacity-60"
+                          className="min-h-[40px] px-3.5 py-2 rounded-lg border border-indigo-200 dark:border-indigo-800 bg-indigo-50 dark:bg-indigo-950/40 hover:bg-indigo-100 dark:hover:bg-indigo-950/70 text-xs font-medium text-indigo-700 dark:text-indigo-300 inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0 disabled:opacity-60"
                         >
                           {discovering ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Globe className="w-3.5 h-3.5" />}
                           <span>{isZh ? '自动发现 OIDC' : 'Auto-Discover'}</span>
@@ -1172,7 +1172,7 @@ export function ConnectorsView({
                     </div>
 
                     {(draftExtra.authorization_endpoint || draftExtra.token_endpoint || draftExtra.jwks_uri) && (
-                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 p-3.5 rounded-lg bg-slate-50/80 dark:bg-slate-900/50 border border-slate-200/80 dark:border-slate-800 text-xs">
+                      <div className="grid grid-cols-1 gap-3 p-3.5 rounded-lg bg-slate-50/80 dark:bg-slate-900/50 border border-slate-200/80 dark:border-slate-800 text-xs">
                         <div>
                           <label htmlFor="conn-auth-ep" className="block text-[11px] font-medium text-slate-500 dark:text-slate-400 mb-1">
                             Authorization Endpoint
@@ -1182,7 +1182,7 @@ export function ConnectorsView({
                             type="url"
                             value={draftExtra.authorization_endpoint || ''}
                             onChange={(e) => setDraftExtra((prev) => ({ ...prev, authorization_endpoint: e.target.value }))}
-                            className="w-full px-2.5 py-1.5 text-xs font-mono rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900"
+                            className="ergo-input px-2.5 py-1.5 text-xs font-mono rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900"
                           />
                         </div>
                         <div>
@@ -1194,7 +1194,7 @@ export function ConnectorsView({
                             type="url"
                             value={draftExtra.token_endpoint || ''}
                             onChange={(e) => setDraftExtra((prev) => ({ ...prev, token_endpoint: e.target.value }))}
-                            className="w-full px-2.5 py-1.5 text-xs font-mono rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900"
+                            className="ergo-input px-2.5 py-1.5 text-xs font-mono rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900"
                           />
                         </div>
                         <div>
@@ -1206,7 +1206,7 @@ export function ConnectorsView({
                             type="url"
                             value={draftExtra.userinfo_endpoint || ''}
                             onChange={(e) => setDraftExtra((prev) => ({ ...prev, userinfo_endpoint: e.target.value }))}
-                            className="w-full px-2.5 py-1.5 text-xs font-mono rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900"
+                            className="ergo-input px-2.5 py-1.5 text-xs font-mono rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900"
                           />
                         </div>
                         <div>
@@ -1218,7 +1218,7 @@ export function ConnectorsView({
                             type="url"
                             value={draftExtra.jwks_uri || ''}
                             onChange={(e) => setDraftExtra((prev) => ({ ...prev, jwks_uri: e.target.value }))}
-                            className="w-full px-2.5 py-1.5 text-xs font-mono rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900"
+                            className="ergo-input px-2.5 py-1.5 text-xs font-mono rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900"
                           />
                         </div>
                       </div>
@@ -1235,7 +1235,7 @@ export function ConnectorsView({
                     type="text"
                     value={draftClientId}
                     onChange={(e) => setDraftClientId(e.target.value)}
-                    className="w-full min-h-[40px] px-3 py-2 text-sm font-mono rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100"
+                    className="ergo-input min-h-[40px] px-3 py-2 text-sm font-mono rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100"
                   />
                 </div>
 
@@ -1250,7 +1250,7 @@ export function ConnectorsView({
                       value={draftSecret}
                       onChange={(e) => setDraftSecret(e.target.value)}
                       placeholder={selected.hasSecret ? `Stored encrypted (${selected.secretMasked}) — upload or paste new .p8 to rotate` : '-----BEGIN PRIVATE KEY-----'}
-                      className="w-full px-3 py-2 text-xs font-mono rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100"
+                      className="ergo-input px-3 py-2 text-xs font-mono rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100"
                     />
                   ) : (
                     <input
@@ -1259,7 +1259,7 @@ export function ConnectorsView({
                       value={draftSecret}
                       onChange={(e) => setDraftSecret(e.target.value)}
                       placeholder={selected.hasSecret ? `Encrypted (${selected.secretMasked}) — enter new secret to update` : 'Enter client secret'}
-                      className="w-full min-h-[40px] px-3 py-2 text-sm font-mono rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100"
+                      className="ergo-input min-h-[40px] px-3 py-2 text-sm font-mono rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100"
                     />
                   )}
                 </div>
@@ -1294,7 +1294,7 @@ export function ConnectorsView({
                 )}
 
                 {selected.provider === 'apple' && (
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                  <div className="grid grid-cols-1 gap-4">
                     <div>
                       <label htmlFor="apple-team" className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
                         Apple Team ID
@@ -1304,7 +1304,7 @@ export function ConnectorsView({
                         type="text"
                         value={draftExtra.team_id || ''}
                         onChange={(e) => setDraftExtra((prev) => ({ ...prev, team_id: e.target.value }))}
-                        className="w-full min-h-[40px] px-3 py-2 text-sm font-mono rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100"
+                        className="ergo-input min-h-[40px] px-3 py-2 text-sm font-mono rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100"
                       />
                     </div>
                     <div>
@@ -1316,7 +1316,7 @@ export function ConnectorsView({
                         type="text"
                         value={draftExtra.key_id || ''}
                         onChange={(e) => setDraftExtra((prev) => ({ ...prev, key_id: e.target.value }))}
-                        className="w-full min-h-[40px] px-3 py-2 text-sm font-mono rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100"
+                        className="ergo-input min-h-[40px] px-3 py-2 text-sm font-mono rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100"
                       />
                     </div>
                   </div>
@@ -1331,7 +1331,7 @@ export function ConnectorsView({
                       id="wechat-mode"
                       value={draftExtra.wechat_mode || 'qr'}
                       onChange={(e) => setDraftExtra((prev) => ({ ...prev, wechat_mode: e.target.value }))}
-                      className="w-full min-h-[40px] px-3 py-2 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100"
+                      className="ergo-input min-h-[40px] px-3 py-2 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100"
                     >
                       <option value="qr">微信开放平台扫码登录 (qrconnect / snsapi_login)</option>
                       <option value="mp">微信公众号网页授权 (oauth2 / snsapi_userinfo)</option>
@@ -1350,7 +1350,7 @@ export function ConnectorsView({
                       value={draftExtra.tenant_id || 'common'}
                       onChange={(e) => setDraftExtra((prev) => ({ ...prev, tenant_id: e.target.value }))}
                       placeholder="common / organizations / consumers / <directory-tenant-guid>"
-                      className="w-full min-h-[40px] px-3 py-2 text-sm font-mono rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100"
+                      className="ergo-input min-h-[40px] px-3 py-2 text-sm font-mono rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100"
                     />
                     <p className="mt-1 text-[11px] text-slate-500 dark:text-slate-400">
                       {isZh
@@ -1472,7 +1472,7 @@ export function ConnectorsView({
                           ? '-----BEGIN PRIVATE KEY-----\n...\n-----END PRIVATE KEY-----'
                           : '{\n  "clientId": "...",\n  "clientSecret": "...",\n  "scope": "openid profile email"\n}'
                     }
-                    className="w-full px-3 py-2.5 text-xs font-mono rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100"
+                    className="ergo-input px-3 py-2.5 text-xs font-mono rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100"
                   />
 
                   <div className="flex items-center justify-end gap-2">

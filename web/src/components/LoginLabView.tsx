@@ -944,7 +944,7 @@ export function LoginLabView({
                 </div>
 
                 {/* Brand Copy & Logo */}
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div className="grid grid-cols-1 gap-3">
                   <div>
                     <label htmlFor="theme-brand-title" className="block font-medium text-slate-700 dark:text-slate-300 mb-1">
                       {isZh ? '品牌主标题' : 'Brand Title'}
@@ -955,7 +955,7 @@ export function LoginLabView({
                       value={draftTheme.brandTitle}
                       onChange={(e) => patchTheme('brandTitle', e.target.value)}
                       placeholder={activeAppName}
-                      className="w-full min-h-[36px] px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900"
+                      className="ergo-input min-h-[36px] px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900"
                     />
                   </div>
                   <div>
@@ -968,10 +968,10 @@ export function LoginLabView({
                       value={draftTheme.logoUrl}
                       onChange={(e) => patchTheme('logoUrl', e.target.value)}
                       placeholder="https://example.com/logo.svg"
-                      className="w-full min-h-[36px] px-2.5 py-1.5 font-mono text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900"
+                      className="ergo-input min-h-[36px] px-2.5 py-1.5 font-mono text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900"
                     />
                   </div>
-                  <div className="sm:col-span-2">
+                  <div>
                     <label htmlFor="theme-brand-subtitle" className="block font-medium text-slate-700 dark:text-slate-300 mb-1">
                       {isZh ? '登录页副标题（留空跟随多语言默认）' : 'Subtitle (blank = locale default)'}
                     </label>
@@ -981,12 +981,12 @@ export function LoginLabView({
                       value={draftTheme.brandSubtitle}
                       onChange={(e) => patchTheme('brandSubtitle', e.target.value)}
                       placeholder={t.loginSubtitle}
-                      className="w-full min-h-[36px] px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900"
+                      className="ergo-input min-h-[36px] px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900"
                     />
                   </div>
                   {isSplitLayout && (
                     <>
-                      <div className="sm:col-span-2">
+                      <div>
                         <label htmlFor="theme-hero-title" className="block font-medium text-slate-700 dark:text-slate-300 mb-1">
                           {isZh ? '分栏侧边主标语' : 'Split Hero Headline'}
                         </label>
@@ -995,10 +995,10 @@ export function LoginLabView({
                           type="text"
                           value={draftTheme.heroTitle}
                           onChange={(e) => patchTheme('heroTitle', e.target.value)}
-                          className="w-full min-h-[36px] px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900"
+                          className="ergo-input min-h-[36px] px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900"
                         />
                       </div>
-                      <div className="sm:col-span-2">
+                      <div>
                         <label htmlFor="theme-hero-subtitle" className="block font-medium text-slate-700 dark:text-slate-300 mb-1">
                           {isZh ? '分栏侧边说明文案' : 'Split Hero Description'}
                         </label>
@@ -1007,12 +1007,12 @@ export function LoginLabView({
                           type="text"
                           value={draftTheme.heroSubtitle}
                           onChange={(e) => patchTheme('heroSubtitle', e.target.value)}
-                          className="w-full min-h-[36px] px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900"
+                          className="ergo-input min-h-[36px] px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900"
                         />
                       </div>
                     </>
                   )}
-                  <div className="sm:col-span-2">
+                  <div>
                     <label htmlFor="theme-footer" className="block font-medium text-slate-700 dark:text-slate-300 mb-1">
                       {isZh ? '底部版权标识' : 'Footer Label'}
                     </label>
@@ -1021,7 +1021,7 @@ export function LoginLabView({
                       type="text"
                       value={draftTheme.footerText}
                       onChange={(e) => patchTheme('footerText', e.target.value)}
-                      className="w-full min-h-[36px] px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900"
+                      className="ergo-input min-h-[36px] px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900"
                     />
                   </div>
                 </div>
@@ -1037,7 +1037,7 @@ export function LoginLabView({
                     value={draftTheme.customCss}
                     onChange={(e) => patchTheme('customCss', e.target.value)}
                     placeholder="[data-wimotek-login-card] { box-shadow: 0 20px 50px rgba(15,23,42,0.12); }"
-                    className="w-full px-3 py-2 font-mono text-[11px] rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-[#0B0F19] text-slate-800 dark:text-slate-200"
+                    className="ergo-input px-3 py-2 font-mono text-[11px] rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-[#0B0F19] text-slate-800 dark:text-slate-200"
                   />
                 </div>
 
@@ -1189,18 +1189,18 @@ export function LoginLabView({
                           </div>
                         </div>
 
-                        <div className="flex items-center gap-1.5">
+                        <div className="flex flex-col sm:flex-row sm:items-center gap-1.5">
                           <input
                             type="text"
                             readOnly
                             value={handoffData.handoffUrl}
-                            className="flex-1 min-w-0 px-2.5 py-1.5 rounded-md border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 font-mono text-[11px] text-slate-800 dark:text-slate-200"
+                            className="ergo-input px-2.5 py-1.5 rounded-md border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 font-mono text-[11px] text-slate-800 dark:text-slate-200"
                           />
                           <button
                             type="button"
                             disabled={handoffData.burned}
                             onClick={() => handleCopy('handoff_url', handoffData.handoffUrl)}
-                            className="px-2.5 py-1.5 rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 hover:bg-slate-50 dark:hover:bg-slate-800 disabled:opacity-50 text-[11px] font-medium inline-flex items-center gap-1 shrink-0"
+                            className="self-start sm:self-auto px-2.5 py-1.5 rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 hover:bg-slate-50 dark:hover:bg-slate-800 disabled:opacity-50 text-[11px] font-medium inline-flex items-center gap-1 shrink-0"
                           >
                             {copiedId === 'handoff_url' ? (
                               <Check className="w-3 h-3 text-emerald-600" />
